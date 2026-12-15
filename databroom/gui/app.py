@@ -19,6 +19,7 @@ from databroom.gui.components.file_upload import render_file_upload
 from databroom.gui.components.operations import render_operations
 from databroom.gui.components.controls import render_controls
 from databroom.gui.components.tabs import render_data_tabs
+from databroom.gui.components.datasets import render_datasets_panel
 
 def _relaunch_with_streamlit():
     """Started as a plain script (e.g. the databroom_gui entry point): start a Streamlit server."""
@@ -55,6 +56,7 @@ def main():
         
         # Show operations if file is loaded
         if is_data_loaded():
+            render_datasets_panel()
             render_operations()
             
             st.markdown("---")
@@ -84,6 +86,7 @@ def _render_welcome_screen():
     - Excel files (`.xlsx`, `.xls`)
     - JSON files (`.json`)
     - Parquet files (`.parquet`)
+    - Pickle files (`.pkl`) - only after confirming you trust the file
     
     ### Features:
     - **Interactive GUI** - Visual data cleaning with live preview

@@ -28,6 +28,10 @@ def render_operations():
     _render_column_operations()
     _render_row_operations()
 
+    st.markdown("---")
+    from databroom.gui.components.op_forms import render_catalog_operations
+    render_catalog_operations()
+
 def _render_quick_access():
     """Render the Clean All quick access button with confirmation."""
     if st.session_state.get('confirm_clean_all', False):

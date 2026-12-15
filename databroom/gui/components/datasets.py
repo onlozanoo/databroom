@@ -1,0 +1,61 @@
+"""Named datasets panel: additional sources for joins, concatenation, reconciliation and referential checks."""
+
+import re
+import warnings
+
+import streamlit as st
+
+from databroom.core import engine as eng
+from databroom.core import file_io
+
+PICKLE_TYPES = ("pkl", "pickle")
+UPLOAD_TYPES = ["csv", "tsv", "txt", "xlsx", "xls", "json", "ndjson", "jsonl", "parquet", "pkl", "pickle"]
+
+
+def suggest_alias(file_name: str) -> str:
+    stem = re.sub(r"\.[^.]+$", "", file_name or "dataset")
+    alias = re.sub(r"[^A-Za-z0-9_]", "_", stem).strip("_") or "dataset"
+    return alias if not alias[0].isdigit() else f"ds_{alias}"
+
+
+def is_pickle(file_name: str) -> bool:
+    return (file_name or "").lower().endswith(tuple(f".{t}" for t in PICKLE_TYPES))
+
+
+def render_pickle_consent(key: str) -> bool:
+    """Warning + explicit confirmation required before reading a pickle upload."""
+    st.warning("⚠️ " + file_io.PICKLE_WARNING)
+    return st.checkbox("Confío en el origen de este archivo pickle", key=key)
+
+
+def render_datasets_panel():
+    broom = st.session_state.broom
+    with st.expander("🗂️ **Datasets adicionales**", expanded=False):
+        st.caption("Registra otras tablas por alias para cruces, concatenaciones, conciliaciones e "
+                   "integridad referencial.")
+        uploaded = st.file_uploader("Archivo", type=UPLOAD_TYPES, key="extra_dataset_file")
+        if uploaded is not None:
+            alias = st.text_input("Alias", value=suggest_alias(uploaded.name), key="extra_dataset_alias")
+            trusted = render_pickle_consent("extra_dataset_trust") if is_pickle(uploaded.name) else False
+            disabled = is_pickle(uploaded.name) and not trusted
+            if st.button("Registrar dataset", key="extra_dataset_add", disabled=disabled, use_container_width=True):
+                try:
+                    uploaded.seek(0)
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", file_io.DatabroomFallbackWarning)
+                        df, _ = file_io.read_file(uploaded, engine=broom.engine, trust_pickle=trusted)
+                    broom.add_dataset(alias.strip(), df)
+                    st.success(f"✅ Dataset '{alias}' registrado ({eng.shape(df)[0]:,} × {eng.shape(df)[1]:,})")
+                except Exception as exc:
+                    st.error(f"❌ {exc}")
+
+        registered = broom.pipeline.datasets
+        if len(registered):
+            st.markdown("**Registrados**")
+            for alias in registered.aliases():
+                entry = registered.entry(alias)
+                rows, cols = eng.shape(entry.df)
+                origin = "resultado de un paso" if entry.derived else "fuente"
+                st.caption(f"`{alias}` · {rows:,} × {cols:,} · {origin}")
+        else:
+            st.caption("Sin datasets registrados.")

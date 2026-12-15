@@ -28,8 +28,8 @@ def render_file_upload():
     # 1. File Uploader Widget
     uploaded_file = st.file_uploader(
         "Choose a file",
-        type=['csv', 'xlsx', 'xls', 'json', 'parquet'],
-        help="Upload CSV, Excel, JSON or Parquet files. Files of 50 MB or more are processed with polars "
+        type=['csv', 'xlsx', 'xls', 'json', 'parquet', 'pkl', 'pickle'],
+        help="Upload CSV, Excel, JSON, Parquet or pickle files (pickle only after confirming you trust it). Files of 50 MB or more are processed with polars "
              "automatically. Uploads are held in memory; start the GUI with `databroom gui --max-upload-mb N` "
              "to change the size limit."
     )
@@ -91,6 +91,13 @@ def _render_preview_screen(uploaded_file):
 
     # render options based on file type
     params = st.session_state.get('import_params', {})
+
+    from databroom.gui.components.datasets import is_pickle, render_pickle_consent
+    if is_pickle(uploaded_file.name):
+        if not render_pickle_consent("main_pickle_trust"):
+            st.info("Confirma que confías en el archivo para leerlo.")
+            return params
+        params = {**params, 'trust_pickle': True}
 
     if uploaded_file.name.lower().endswith('.csv'):
         params = _render_csv_options(params)

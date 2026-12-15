@@ -68,6 +68,9 @@ def _format_operation_summary(operation) -> str:
                     params.append(f"{key}: {value}")
                 else:
                     params.append(f"{key}: [{len(value)} items]")
+            elif isinstance(value, dict):
+                text = ", ".join(f"{k}: {v}" for k, v in value.items())
+                params.append(f"{key}: {{{text if len(text) <= 60 else str(len(value)) + ' items'}}}")
     
     param_str = f" ({', '.join(params)})" if params else ""
     
@@ -90,7 +93,8 @@ def _format_operation_summary(operation) -> str:
 
 def render_data_tabs():
     """Render all data display tabs."""
-    tab1, tab2, tab3, tab4 = st.tabs(["📊 Current Data", "📝 History & Pipeline", "🔍 Data Info", "💾 Export Code"])
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(["📊 Current Data", "📝 History & Pipeline", "🔍 Data Info",
+                                            "💾 Export Code", "✅ Validation & Datasets"])
     
     # Track tab interactions
     if st.session_state.get('current_tab') != tab1:
@@ -107,6 +111,9 @@ def render_data_tabs():
     
     with tab4:
         _render_export_code_tab()
+
+    with tab5:
+        _render_results_tab()
 
 def _render_current_data_tab():
     """Render the current DataFrame display tab."""
@@ -203,11 +210,15 @@ def _render_history_tab():
         if 'uploaded_pipeline' not in st.session_state or st.session_state.uploaded_pipeline_name != pipeline_file.name:
             try:
                 import json
-                pipeline_data = json.load(pipeline_file)
+                from databroom.core.pipeline_io import migrate
+                pipeline_data = migrate(json.load(pipeline_file))
                 st.session_state.uploaded_pipeline = pipeline_data
                 st.session_state.uploaded_pipeline_name = pipeline_file.name
                 st.success(f"✅ Pipeline loaded: {pipeline_file.name}")
-                st.info(f"Contains {len(pipeline_data)} operations")
+                st.info(f"Contains {len(pipeline_data['steps'])} operations")
+                needed = [a for a in pipeline_data.get('datasets', {}) if a not in st.session_state.broom.datasets]
+                if needed:
+                    st.warning("Register these datasets in the sidebar before running it: " + ", ".join(needed))
             except Exception as e:
                 st.error(f"Error loading pipeline: {e}")
                 st.session_state.uploaded_pipeline = None
@@ -232,7 +243,7 @@ def _render_history_tab():
                 sync_history()
 
                 st.success("✅ Pipeline executed successfully!")
-                st.info(f"Applied {len(loaded_history)} operations")
+                st.info(f"Applied {len(loaded_history['steps'])} operations")
                 st.rerun()
 
             except Exception as e:
@@ -364,99 +375,77 @@ def _render_data_info_tab():
                         debug_log(f"Profiling error: {e}", "GUI")
 
 def _render_export_code_tab():
-    """Render the code export tab."""
+    """Render the code export tab (Databroom, pandas, polars, R and SQL Server)."""
+    from databroom.generators.base import LANGUAGE_LABELS
+
     st.subheader("Export Cleaned Code")
-    
-    if len(st.session_state.cleaning_history) > 0:
-        # Language selection dropdown
-        selected_language = st.selectbox(
-            "Select programming language:",
-            options=["Python (Databroom)", "R/Tidyverse"],
-            index=0,
-            help="Choose the programming language for code generation",
-            on_change=lambda: setattr(st.session_state, 'last_interaction', 'language_select')
-        )
-        
-        st.markdown("---")
-        
-        # Generate code based on selection
-        try:
-            code_info = _get_code_generation_info(selected_language)
-            
-            # Generate code
-            history = st.session_state.broom.get_history()
-            generator = CodeGenerator(code_info['language'])
-            generator.load_history(history)
-            code = generator.generate_code()
-            
-            # Generate complete code with template
-            full_script = _generate_full_script(code_info, code)
-            
-            # Show preview
-            st.code(full_script, language=code_info['code_language'])
-            
-            # Download button
-            st.download_button(
-                label=code_info['download_label'],
-                data=full_script,
-                file_name=f"broom_cleaning_pipeline{code_info['file_extension']}",
-                mime="text/plain"
-            )
-            
-        except Exception as e:
-            debug_log(f"Error generating {selected_language} code: {e}", "GUI")
-            st.error(f"Error generating {selected_language} code: {e}")
-        
-        # Refresh button
-        if st.button("🔄 Refresh Code", help="Regenerate the code preview"):
-            st.session_state.last_interaction = 'refresh_code'
-            st.rerun()
-    else:
+    broom = st.session_state.broom
+    if not broom.get_history():
         st.info("Perform some cleaning operations first to generate exportable code.")
+        return
 
-def _get_code_generation_info(selected_language):
-    """Get code generation configuration based on selected language."""
-    if selected_language.startswith("Python"):
-        debug_log("Generating Python code preview", "GUI")
-        return {
-            'language': 'python',
-            'template_name': "python_pipeline.py.j2",
-            'file_extension': ".py",
-            'code_language': 'python',
-            'download_label': "📥 Download Python Script"
-        }
-    else:  # R/Tidyverse
-        debug_log("Generating R code preview", "GUI")
-        return {
-            'language': 'R',
-            'template_name': "R_pipeline.R.j2",
-            'file_extension': ".R",
-            'code_language': 'r',
-            'download_label': "📥 Download R Script"
-        }
+    options = {label: key for key, label in LANGUAGE_LABELS.items()}
+    label = st.selectbox("Select programming language:", list(options), index=0,
+                         help="Choose the language for code generation",
+                         on_change=lambda: setattr(st.session_state, 'last_interaction', 'language_select'))
+    target = options[label]
+    info = EXPORT_TARGETS[target]
+    generator = CodeGenerator(target)
+    generator.load_history(broom.get_history(), datasets=broom.pipeline.datasets.sources())
+    problems = generator.untranslatable_steps()
+    if problems:
+        st.warning("Some steps cannot be translated faithfully to this language. The script stops at the first "
+                   "of them instead of producing different results:")
+        for index, op, reason in problems:
+            st.markdown(f"- step {index} `{op}`: {reason}")
 
-def _generate_full_script(code_info, code):
-    """Generate complete script using Jinja2 template."""
-    templates_dir = Path(__file__).parent.parent.parent / "generators" / "templates"
-    env = Environment(loader=FileSystemLoader(str(templates_dir)))
-    template = env.get_template(code_info['template_name'])
-    
-    # Use actual filename if available
-    filename = st.session_state.uploaded_file_name or "your_data_file.csv"
-    
-    # For R, suggest CSV format for Excel files
-    if code_info['language'] == 'R' and filename.endswith(('.xlsx', '.xls')):
-        filename_for_r = filename.replace('.xlsx', '.csv').replace('.xls', '.csv')
-        st.info("💡 Note: R script uses CSV format. Convert Excel file to CSV for best compatibility.")
-        filename = filename_for_r
-    
+    filename = st.session_state.get('uploaded_file_name') or "your_data_file.csv"
     engine_choice = st.session_state.get('engine_choice', 'auto')
-    context = {
-        "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "steps": code,
-        "filename": filename,
-        # Pin the engine in the script only when the user forced one
-        "engine": engine_choice if engine_choice != 'auto' else None,
-    }
-    
-    return template.render(context)
+    try:
+        script = generator.render_script(data_filename=filename,
+                                         engine=engine_choice if engine_choice != 'auto' else None,
+                                         strict=False)
+    except Exception as e:
+        debug_log(f"Error generating {label} code: {e}", "GUI")
+        st.error(f"Error generating {label} code: {e}")
+        return
+    st.code(script, language=info["highlight"])
+    st.download_button(label=f"📥 Download {label} script", data=script,
+                       file_name=f"broom_cleaning_pipeline{info['extension']}", mime="text/plain")
+    if st.button("🔄 Refresh Code", help="Regenerate the code preview"):
+        st.session_state.last_interaction = 'refresh_code'
+        st.rerun()
+
+
+EXPORT_TARGETS = {
+    "broom": {"extension": ".py", "highlight": "python"},
+    "pandas": {"extension": ".py", "highlight": "python"},
+    "polars": {"extension": ".py", "highlight": "python"},
+    "r": {"extension": ".R", "highlight": "r"},
+    "tsql": {"extension": ".sql", "highlight": "sql"},
+}
+
+
+def _render_results_tab():
+    """Validation results and every named dataset (sources and step outputs)."""
+    broom = st.session_state.broom
+    st.subheader("Validation results and datasets")
+    registered = broom.pipeline.datasets
+    if not len(registered):
+        st.info("No named datasets yet. Run a validation with an 'output' name (e.g. mode='summary', "
+                "output='report') or register datasets in the sidebar.")
+        return
+    validation = set(broom.validation_results)
+    for alias in registered.aliases():
+        entry = registered.entry(alias)
+        kind = "validation result" if alias in validation else ("step output" if entry.derived else "source")
+        df = eng.to_pandas(entry.df)
+        with st.expander(f"`{alias}` · {kind} · {df.shape[0]:,} × {df.shape[1]:,}", expanded=alias in validation):
+            if alias in validation and "passed" in df.columns:
+                failed = int((~df["passed"].astype(bool)).sum())
+                st.metric("Checks failed", failed)
+            st.dataframe(df.head(1000), use_container_width=True)
+            st.download_button("📥 Download CSV", data=df.to_csv(index=False).encode("utf-8"),
+                               file_name=f"{alias}.csv", mime="text/csv", key=f"download_ds_{alias}")
+            st.caption("Copy to clipboard: select the table above or download the CSV "
+                       "(the server's clipboard is not your clipboard).")
