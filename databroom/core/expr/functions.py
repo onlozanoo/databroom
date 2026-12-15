@@ -50,7 +50,25 @@ FUNCTIONS = {
     "month_start": (1, 1, "date", "Primer día del mes (sin hora)"),
     "days_between": (2, 2, "num", "Días entre dos fechas: days_between(inicio, fin), sin horas"),
     "months_between": (2, 2, "num", "Diferencia de meses calendario: (año2-año1)*12 + (mes2-mes1)"),
+    "format_date": (2, 2, "str", "Fecha como texto con formato strftime: format_date(x, \"%Y-%m\")"),
 }
+
+# strftime directives accepted by format_date (portable across pandas, polars, R and SQL Server)
+DATE_FORMAT_DIRECTIVES = {"Y": "yyyy", "y": "yy", "m": "MM", "d": "dd", "H": "HH", "M": "mm",
+                          "S": "ss", "b": "MMM", "B": "MMMM", "%": "%"}
+
+
+def check_date_format(fmt: str) -> str:
+    """Validate a strftime format (only portable directives) and return it."""
+    import re as _re
+
+    for directive in _re.findall(r"%(.)", fmt.replace("%%", "")):
+        if directive not in DATE_FORMAT_DIRECTIVES:
+            raise ValueError(
+                f"Unsupported date format directive %{directive}; use "
+                + ", ".join(f"%{d}" for d in DATE_FORMAT_DIRECTIVES if d != "%")
+            )
+    return fmt
 
 # Functions handled by the parser itself (never reach the IR as Func)
 PARSER_FUNCTIONS = {

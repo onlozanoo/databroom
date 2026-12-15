@@ -144,7 +144,7 @@ def compile_polars(node: Node, schema: Dict[str, Any], zero_division: str = "nul
                 # lo / hi literals: pass plain values (None skips a bound)
                 args = [args[0]] + [_plain(a, n.args[i + 1]) for i, a in enumerate(args[1:])]
             elif n.name in ("contains", "startswith", "endswith", "matches", "add_days",
-                            "add_months", "round"):
+                            "add_months", "round", "format_date"):
                 args = [args[0]] + [n.args[i + 1].value for i in range(len(args) - 1)]
             return getattr(plf, f"db_{n.name}")(*args)
         raise TypeError(f"Unknown node {n!r}")

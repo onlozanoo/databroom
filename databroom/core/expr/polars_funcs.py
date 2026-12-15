@@ -11,6 +11,13 @@ comparisons are two-valued (``fill_null(False)``), matching pandas.
 import polars as pl
 
 
+def db_check_divisors(df, divisors):
+    """zero_division='error': fail when any divisor is zero."""
+    for divisor in divisors:
+        if df.height and df.select((divisor.cast(pl.Float64) == 0).any()).item():
+            raise ZeroDivisionError("division by zero in expression (zero_division='error')")
+
+
 def db_bool(x):
     return x.fill_null(False)
 
@@ -233,6 +240,10 @@ def db_month_start(x):
 
 def db_days_between(start, end):
     return (end.dt.truncate("1d") - start.dt.truncate("1d")).dt.total_days()
+
+
+def db_format_date(x, fmt):
+    return x.dt.strftime(fmt)
 
 
 def db_months_between(start, end):

@@ -55,6 +55,7 @@ class Step:
     dtypes_after: Optional[List[str]] = None
     output: Optional[str] = None    # store result as dataset instead of replacing df
     origin: Optional[str] = None    # preset / composite this step was lowered from
+    resolved: Optional[Dict[str, Any]] = None  # data-dependent details recorded at execution
 
     def schema_before(self) -> List[str]:
         if self.columns_before is None:
@@ -100,6 +101,7 @@ def steps_from_history(history: List[Dict[str, Any]]) -> List[Step]:
             columns_after=_maybe_list(record.get("columns_after")),
             dtypes_after=_maybe_list(record.get("dtypes_after")),
             output=output,
+            resolved=record.get("resolved"),
         ))
     return steps
 

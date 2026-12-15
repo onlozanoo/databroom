@@ -152,6 +152,9 @@ class OperationSpec:
     # Operations whose result may be stored as a named dataset (``output`` param)
     supports_output: bool = False
     example: Optional[Dict[str, Any]] = None
+    # Data-dependent details recorded in the history for code generation,
+    # e.g. the categories of one_hot: resolve(df, **params) -> JSON dict
+    resolve: Optional[Callable[..., Dict[str, Any]]] = None
 
     @property
     def is_preset(self) -> bool:
@@ -512,7 +515,7 @@ def register_legacy(func, category: str, summary: Optional[str] = None,
 def operation(name: Optional[str] = None, *, category: str, params: Sequence[Param],
               kind: str = TRANSFORM, summary: Optional[str] = None,
               order_sensitive: bool = False, supports_output: bool = False,
-              expand=None, example: Optional[Dict[str, Any]] = None):
+              expand=None, example: Optional[Dict[str, Any]] = None, resolve=None):
     """
     Register a new operation.
 
@@ -560,6 +563,7 @@ def operation(name: Optional[str] = None, *, category: str, params: Sequence[Par
             expand=expand,
             supports_output=supports_output,
             example=example,
+            resolve=resolve,
         )
         register(spec)
         return public

@@ -7,3 +7,11 @@ Importing this package registers every operation in
 operations (and presets built on them); the pandas / polars implementations
 live in :mod:`databroom.core.backends`.
 """
+
+from databroom.core.ops import (  # noqa: E402,F401
+    cleaning,
+    selection,
+    standardization,
+    structure,
+    transformation,
+)

@@ -1,0 +1,661 @@
+# databroom/generators/emitters/tsql.py
+"""
+SQL Server (T-SQL, 2019+) emitter.
+
+The script is a chain of temporary tables (``#s0``, ``#s1``, ...): each step
+reads the previous table and writes the next one with an explicit column list.
+A hidden ``[_db_row]`` column carries the row order (SQL tables are
+unordered) so order-dependent operations and the final ``ORDER BY`` reproduce
+the pandas / polars row order.
+
+Semantics kept identical to the engines:
+
+- text comparisons use a binary collation and also compare lengths (SQL
+  Server ignores trailing spaces and is case-insensitive by default);
+- booleans are 0/1 values (missing operands make comparisons false);
+- data-dependent results fixed at generation time (columns kept by
+  ``remove_empty_cols``, ``one_hot`` categories) are protected by guards
+  that THROW if the data does not produce the same result.
+"""
+
+from typing import Any, Dict, List, Optional, Tuple
+
+from databroom.core.backends._text import transform_column_names
+from databroom.core.expr.parser import parse_condition, parse_expression
+from databroom.core.expr.printers import (
+    BIN,
+    PrintUnsupported,
+    TsqlPrinter,
+    _is_str_dtype,
+    sql_ident,
+    sql_literal,
+    sql_string,
+)
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported
+
+TEMPLATE = "tsql_pipeline.sql.j2"
+ROW = "[_db_row]"
+SRC, DST = "$SRC", "$DST"
+
+emitter = Emitter("SQL Server")
+
+# Python's str.isspace() characters (what str.strip() removes)
+WHITESPACE = "".join(chr(c) for c in range(0x3001) if chr(c).isspace())
+_WS_SQL = " + ".join(f"NCHAR({ord(c)})" for c in WHITESPACE)
+
+
+class Piece:
+    """SQL statements of one step and the resulting schema."""
+
+    def __init__(self, statements: List[str], columns: List[str], dtypes: Dict[str, str]):
+        self.statements = statements
+        self.columns = columns
+        self.dtypes = dtypes
+
+
+def _st(state: EmitState) -> Dict[str, Any]:
+    return state.data.setdefault("tsql", {})
+
+
+def _schema(step: Step, state: EmitState) -> Tuple[List[str], Dict[str, str]]:
+    st = _st(state)
+    if "columns" not in st:
+        if step.columns_before is None:
+            raise Unsupported("the column schema is unknown (re-run the pipeline to record it)")
+        st["columns"] = list(step.columns_before)
+        st["dtypes"] = dict(zip(step.columns_before, step.dtypes_before or [None] * len(step.columns_before)))
+        st["initial"] = list(step.columns_before)
+    return list(st["columns"]), dict(st["dtypes"])
+
+
+def _cols_sql(columns: List[str], qualifier: str = "") -> str:
+    return ", ".join([qualifier + ROW] + [qualifier + sql_ident(c) for c in columns])
+
+
+def _select(columns: List[str], exprs: Dict[str, str], where: str = "", qualifier: str = "") -> str:
+    """SELECT with the row column, each column either copied or computed."""
+    items = [qualifier + ROW]
+    for c in columns:
+        items.append(f"{exprs[c]} AS {sql_ident(c)}" if c in exprs else qualifier + sql_ident(c))
+    sql = f"SELECT {', '.join(items)}\nINTO {DST}\nFROM {SRC}" + (" AS t" if qualifier else "")
+    if where:
+        sql += f"\nWHERE {where}"
+    return sql + ";"
+
+
+def _is_text(dtypes: Dict[str, str], column: str) -> bool:
+    return _is_str_dtype(dtypes.get(column))
+
+
+def _eq(a: str, b: str, text: bool) -> str:
+    if text:
+        return f"({a} {BIN} = {b} AND LEN({a} + N'.') = LEN({b} + N'.'))"
+    return f"{a} = {b}"
+
+
+def _key(column: str, dtypes: Dict[str, str], qualifier: str = "") -> List[str]:
+    """Partition / grouping key items: binary collation + length for text."""
+    ref = qualifier + sql_ident(column)
+    if _is_text(dtypes, column):
+        return [f"{ref} {BIN}", f"DATALENGTH({ref})"]
+    return [ref]
+
+
+def _order_items(column: str, descending: bool, nulls_last: bool, dtypes: Dict[str, str]) -> List[str]:
+    ref = sql_ident(column)
+    null_flag = f"CASE WHEN {ref} IS NULL THEN {1 if nulls_last else 0} ELSE {0 if nulls_last else 1} END"
+    value = f"{ref} {BIN}" if _is_text(dtypes, column) else ref
+    return [null_flag, value + (" DESC" if descending else "")]
+
+
+def _throw(message: str) -> str:
+    return f"THROW 50001, {sql_string('databroom: ' + message)}, 1;"
+
+
+def _printer(dtypes, zero_division="null") -> TsqlPrinter:
+    return TsqlPrinter(dtypes, zero_division)
+
+
+def _translate(func):
+    """Turn printer limitations into Unsupported and keep the running schema up to date."""
+    def wrapper(step, state):
+        try:
+            piece = func(step, state)
+        except PrintUnsupported as exc:
+            raise Unsupported(exc.reason) from None
+        if not step.output:
+            st = _st(state)
+            st["columns"] = list(piece.columns)
+            dtypes = dict(piece.dtypes)
+            if step.columns_after is not None and step.dtypes_after is not None and not step.origin:
+                dtypes.update(dict(zip(step.columns_after, step.dtypes_after)))
+            st["dtypes"] = dtypes
+        return piece
+    return wrapper
+
+
+def handles(*names):
+    def decorator(func):
+        return emitter.handles(*names)(_translate(func))
+    return decorator
+
+
+# ---------------------------------------------------------------------------
+# Original operations
+# ---------------------------------------------------------------------------
+
+@handles("remove_empty_cols")
+def _remove_empty_cols(step, state):
+    columns, dtypes = _schema(step, state)
+    if step.columns_after is None:
+        raise Unsupported("the kept columns are unknown (re-run the pipeline to record the schema)")
+    kept = [c for c in columns if c in step.columns_after]
+    dropped = [c for c in columns if c not in kept]
+    t = step.params["threshold"]
+    counts = ", ".join(f"COUNT({sql_ident(c)}) AS {sql_ident('n_' + c)}" for c in columns)
+    checks = [f"{sql_ident('n_' + c)} < FLOOR({t!r} * n)" for c in kept] + \
+             [f"{sql_ident('n_' + c)} >= FLOOR({t!r} * n)" for c in dropped]
+    guard = ""
+    if checks:
+        guard = (f"IF EXISTS (SELECT 1 FROM (SELECT COUNT(*) AS n, {counts} FROM {SRC}) AS c "
+                 f"WHERE {' OR '.join(checks)})\n    "
+                 + _throw("remove_empty_cols would keep different columns on this data") + "\n")
+    return Piece([guard + _select(kept, {})], kept, {c: dtypes.get(c) for c in kept})
+
+
+@handles("remove_empty_rows")
+def _remove_empty_rows(step, state):
+    columns, dtypes = _schema(step, state)
+    needed = int(step.params["threshold"] * len(columns))
+    present = " + ".join(f"CASE WHEN {sql_ident(c)} IS NULL THEN 0 ELSE 1 END" for c in columns) or "0"
+    return Piece([_select(columns, {}, where=f"({present}) >= {needed}")], columns, dtypes)
+
+
+@handles("_transform_column_names")
+def _transform_names(step, state):
+    columns, dtypes = _schema(step, state)
+    new = transform_column_names(columns, step.params["remove_accents"], step.params["snake_case"])
+    if len(set(new)) != len(new):
+        raise Unsupported("the transformed column names are not unique")
+    items = [ROW] + [f"{sql_ident(o)} AS {sql_ident(n)}" for o, n in zip(columns, new)]
+    sql = f"SELECT {', '.join(items)}\nINTO {DST}\nFROM {SRC};"
+    return Piece([sql], new, {n: dtypes.get(o) for o, n in zip(columns, new)})
+
+
+@handles("_clean_text_values")
+def _clean_text(step, state):
+    raise Unsupported("accent removal and whitespace normalization need Unicode NFKD and regular "
+                      "expressions, which SQL Server 2019 does not provide")
+
+
+@handles("rename_column")
+def _rename_column(step, state):
+    columns, dtypes = _schema(step, state)
+    old, new = step.params["old"], step.params["new"]
+    mapping = {old: new}
+    return _rename(columns, dtypes, mapping)
+
+
+def _rename(columns, dtypes, mapping):
+    items = [ROW] + [f"{sql_ident(c)} AS {sql_ident(mapping.get(c, c))}" for c in columns]
+    new = [mapping.get(c, c) for c in columns]
+    sql = f"SELECT {', '.join(items)}\nINTO {DST}\nFROM {SRC};"
+    return Piece([sql], new, {mapping.get(c, c): dtypes.get(c) for c in columns})
+
+
+def _list(value) -> List[str]:
+    if isinstance(value, str):
+        return [c.strip() for c in value.split(",") if c.strip()]
+    return [str(c) for c in value]
+
+
+@handles("reorder_columns")
+def _reorder(step, state):
+    columns, dtypes = _schema(step, state)
+    first = _list(step.params["columns"])
+    new = first + [c for c in columns if c not in first]
+    return Piece([_select(new, {})], new, dtypes)
+
+
+@handles("drop_columns")
+def _drop(step, state):
+    columns, dtypes = _schema(step, state)
+    dropped = _list(step.params["columns"])
+    new = [c for c in columns if c not in dropped]
+    return Piece([_select(new, {})], new, dtypes)
+
+
+@handles("keep_columns")
+def _keep(step, state):
+    columns, dtypes = _schema(step, state)
+    new = _list(step.params["columns"])
+    return Piece([_select(new, {})], new, dtypes)
+
+
+@handles("promote_headers")
+def _promote(step, state):
+    raise Unsupported("promoting a data row to column names needs dynamic SQL")
+
+
+@handles("remove_n_rows")
+def _remove_n(step, state):
+    columns, dtypes = _schema(step, state)
+    n = int(step.params["n"])
+    if n == 0:
+        return Piece([_select(columns, {})], columns, dtypes)
+    where = f"[_db_rn] <= [_db_cnt] - {n}" if step.params["last"] else f"[_db_rn] > {n}"
+    inner = f"SELECT *, ROW_NUMBER() OVER (ORDER BY {ROW}) AS [_db_rn], COUNT(*) OVER () AS [_db_cnt] FROM {SRC}"
+    sql = f"SELECT {_cols_sql(columns)}\nINTO {DST}\nFROM ({inner}) AS t\nWHERE {where};"
+    return Piece([sql], columns, dtypes)
+
+
+# ---------------------------------------------------------------------------
+# Catalog operations
+# ---------------------------------------------------------------------------
+
+@handles("select_columns")
+def _select_columns(step, state):
+    columns, dtypes = _schema(step, state)
+    if not step.resolved:
+        raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
+    chosen = step.resolved["columns"]
+    new = chosen if step.params["mode"] == "keep" else [c for c in columns if c not in chosen]
+    return Piece([_select(new, {})], new, dtypes)
+
+
+@handles("filter_rows")
+def _filter(step, state):
+    columns, dtypes = _schema(step, state)
+    printer = _printer(dtypes)
+    node = parse_condition(step.params["where"])
+    cond = printer.condition(node)
+    where = cond if step.params["keep"] else f"NOT ({cond})"
+    return Piece([_select(columns, {}, where=where)], columns, dtypes)
+
+
+def _infer_dtype(printer: TsqlPrinter, node) -> str:
+    if printer.is_bool(node):
+        return "bool"
+    if printer.is_text(node):
+        return "object"
+    return "float64"
+
+
+@handles("derive")
+def _derive(step, state):
+    columns, dtypes = _schema(step, state)
+    statements = []
+    src = SRC
+    for i, (alias, text) in enumerate(step.params["expressions"].items()):
+        printer = _printer(dtypes, step.params["zero_division"])
+        node = parse_expression(text)
+        value = printer.value(node)
+        new = columns if alias in columns else columns + [alias]
+        dst = DST if i == len(step.params["expressions"]) - 1 else f"#d{step.index}_{i}"
+        for divisor in printer.prechecks:
+            statements.append(
+                f"IF EXISTS (SELECT 1 FROM {src} WHERE ({divisor}) = 0)\n    "
+                + _throw("division by zero in expression (zero_division='error')"))
+        statements.append(_select(new, {alias: value}).replace(DST, dst).replace(SRC, src))
+        dtypes[alias] = _infer_dtype(printer, node)
+        columns = new
+        src = dst
+    return Piece(statements, columns, dtypes)
+
+
+@handles("handle_missing")
+def _missing(step, state):
+    columns, dtypes = _schema(step, state)
+    p = step.params
+    targets = list(p["columns"]) if p["columns"] else list(columns)
+    group = p["group_by"] or []
+    targets = [c for c in targets if c not in group]
+    strategy = p["strategy"]
+    if strategy in ("drop_any", "drop_all"):
+        joiner = " OR " if strategy == "drop_any" else " AND "
+        cond = joiner.join(f"{sql_ident(c)} IS NULL" for c in targets)
+        return Piece([_select(columns, {}, where=f"NOT ({cond})")], columns, dtypes)
+
+    new_cols = list(columns)
+    exprs: Dict[str, str] = {}
+    new_dtypes = dict(dtypes)
+    if p["add_indicator"]:
+        for c in targets:
+            name = f"{c}{p['indicator_suffix']}"
+            new_cols.append(name)
+            exprs[name] = f"CAST(CASE WHEN {sql_ident(c)} IS NULL THEN 1 ELSE 0 END AS BIT)"
+            new_dtypes[name] = "bool"
+    partition = ""
+    if group:
+        partition = "PARTITION BY " + ", ".join(i for g in group for i in _key(g, dtypes))
+    if strategy == "value":
+        value = p["value"]
+        for c in targets:
+            literal = sql_literal(value)
+            if isinstance(value, str) and str(dtypes.get(c) or "").lower().startswith(("datetime", "date")):
+                literal = f"CAST({sql_string(value)} AS DATETIME2)"
+            exprs[c] = f"COALESCE({sql_ident(c)}, {literal})"
+    elif strategy == "mean":
+        for c in targets:
+            exprs[c] = f"COALESCE(CAST({sql_ident(c)} AS FLOAT), AVG(CAST({sql_ident(c)} AS FLOAT)) OVER ({partition}))"
+    elif strategy == "median":
+        for c in targets:
+            exprs[c] = (f"COALESCE(CAST({sql_ident(c)} AS FLOAT), PERCENTILE_CONT(0.5) WITHIN GROUP "
+                        f"(ORDER BY {sql_ident(c)}) OVER ({partition}))")
+    elif strategy == "mode":
+        for c in targets:
+            match = " AND ".join(
+                f"(m.{sql_ident(g)} = t.{sql_ident(g)} OR (m.{sql_ident(g)} IS NULL AND t.{sql_ident(g)} IS NULL))"
+                for g in group) or "1 = 1"
+            if any(_is_text(dtypes, g) for g in group):
+                raise Unsupported("mode imputation grouped by text columns is not exported to SQL")
+            order = f"m.{sql_ident(c)} {BIN}" if _is_text(dtypes, c) else f"m.{sql_ident(c)}"
+            exprs[c] = (f"COALESCE(t.{sql_ident(c)}, (SELECT TOP 1 m.{sql_ident(c)} FROM {SRC} AS m "
+                        f"WHERE m.{sql_ident(c)} IS NOT NULL AND {match} "
+                        f"GROUP BY m.{sql_ident(c)} ORDER BY COUNT(*) DESC, {order}))")
+        sql = _select(new_cols, exprs, qualifier="t.")
+        return Piece([sql], new_cols, new_dtypes)
+    elif strategy in ("ffill", "bfill"):
+        desc = strategy == "bfill"
+        order = []
+        for o in p["order_by"] or []:
+            order += _order_items(o, desc, True, dtypes)
+        order.append(ROW + (" DESC" if desc else ""))
+        over = f"({partition} ORDER BY {', '.join(order)} ROWS UNBOUNDED PRECEDING)"
+        part_cols = ", ".join(i for g in group for i in _key(g, dtypes))
+        # 1) running count of non-missing values defines blocks; 2) the block's value fills it
+        inner_items = [ROW] + [sql_ident(c) for c in columns] + \
+            [f"COUNT({sql_ident(c)}) OVER {over} AS {sql_ident('_blk_' + c)}" for c in targets]
+        inner = f"SELECT {', '.join(inner_items)} FROM {SRC}"
+        fills = {}
+        for c in targets:
+            block_part = f"PARTITION BY {part_cols + ', ' if part_cols else ''}{sql_ident('_blk_' + c)}"
+            fills[c] = (f"FIRST_VALUE({sql_ident(c)}) OVER ({block_part} ORDER BY "
+                        f"CASE WHEN {sql_ident(c)} IS NULL THEN 1 ELSE 0 END)")
+        exprs.update(fills)
+        items = [ROW] + [f"{exprs[c]} AS {sql_ident(c)}" if c in exprs else sql_ident(c) for c in new_cols]
+        sql = f"SELECT {', '.join(items)}\nINTO {DST}\nFROM ({inner}) AS t;"
+        return Piece([sql], new_cols, new_dtypes)
+    return Piece([_select(new_cols, exprs)], new_cols, new_dtypes)
+
+
+@handles("drop_duplicates")
+def _dups(step, state):
+    columns, dtypes = _schema(step, state)
+    p = step.params
+    subset = list(p["subset"]) if p["subset"] else list(columns)
+    partition = ", ".join(i for c in subset for i in _key(c, dtypes))
+    if p["keep"] == "none":
+        rank = f"COUNT(*) OVER (PARTITION BY {partition})"
+    else:
+        desc = p["keep"] == "last"
+        order = []
+        for o in p["order_by"] or []:
+            order += _order_items(o, desc, True, dtypes)
+        order.append(ROW + (" DESC" if desc else ""))
+        rank = f"ROW_NUMBER() OVER (PARTITION BY {partition} ORDER BY {', '.join(order)})"
+    inner = f"SELECT *, {rank} AS [_db_rank] FROM {SRC}"
+    sql = f"SELECT {_cols_sql(columns)}\nINTO {DST}\nFROM ({inner}) AS t\nWHERE [_db_rank] = 1;"
+    return Piece([sql], columns, dtypes)
+
+
+def _ltrim(x: str) -> str:
+    pos = f"PATINDEX(N'%[^' + {_WS_SQL} + N']%', {x})"
+    return f"(CASE WHEN {x} IS NULL THEN NULL WHEN {pos} = 0 THEN N'' ELSE SUBSTRING({x}, {pos}, 4000) END)"
+
+
+def _rtrim(x: str) -> str:
+    return f"REVERSE({_ltrim(f'REVERSE({x})')})"
+
+
+@handles("transform_text")
+def _text_op(step, state):
+    from databroom.core.backends.common import normalize_text_steps
+    columns, dtypes = _schema(step, state)
+    exprs = {}
+    for c in step.params["columns"]:
+        x = sql_ident(c)
+        for s in normalize_text_steps(step.params["steps"]):
+            op = s["op"]
+            if op == "strip":
+                x = _rtrim(_ltrim(x))
+            elif op == "lstrip":
+                x = _ltrim(x)
+            elif op == "rstrip":
+                x = _rtrim(x)
+            elif op == "lower":
+                x = f"LOWER({x})"
+            elif op == "upper":
+                x = f"UPPER({x})"
+            elif op == "replace" and not s["regex"]:
+                if s["pattern"] == "":
+                    raise Unsupported("replacing an empty pattern is not exported")
+                x = f"REPLACE({x} {BIN}, {sql_string(s['pattern'])}, {sql_string(s['repl'])})"
+            elif op == "zfill":
+                w = s["width"]
+                x = (f"(CASE WHEN {x} IS NULL THEN NULL WHEN LEN({x} + N'.') - 1 >= {w} THEN {x} "
+                     f"WHEN LEFT({x}, 1) IN (N'-', N'+') THEN LEFT({x}, 1) + "
+                     f"RIGHT(REPLICATE(N'0', {w}) + SUBSTRING({x}, 2, 4000), {w - 1}) "
+                     f"ELSE RIGHT(REPLICATE(N'0', {w}) + {x}, {w}) END)")
+            else:
+                raise Unsupported(f"text step '{op}' needs Unicode normalization or regular expressions, "
+                                  "not available in SQL Server 2019")
+        exprs[c] = x
+    return Piece([_select(columns, exprs)], columns, dtypes)
+
+
+@handles("replace_values")
+def _replace(step, state):
+    columns, dtypes = _schema(step, state)
+    p = step.params
+    if p["match"] == "regex":
+        raise Unsupported("regular expressions are not available in SQL Server 2019")
+    if not step.resolved or step.resolved.get("has_dates"):
+        raise Unsupported("the resolved replacement pairs were not recorded or contain dates")
+    exprs = {}
+    for c, pairs in step.resolved["pairs"].items():
+        x = sql_ident(c)
+        text = _is_text(dtypes, c)
+        if p["match"] == "substring":
+            for old, new in pairs:
+                x = f"REPLACE({x} {BIN}, {sql_string(old)}, {sql_string(new)})"
+            exprs[c] = x
+            continue
+        whens = " ".join(f"WHEN {_eq(x, sql_literal(o), text)} THEN {sql_literal(n)}" for o, n in pairs)
+        if p["unmapped"] == "keep":
+            other = x
+        elif p["unmapped"] == "null":
+            other = "NULL"
+        else:
+            other = f"CASE WHEN {x} IS NULL THEN NULL ELSE {sql_literal(p['default'])} END"
+        exprs[c] = f"(CASE {whens} ELSE {other} END)"
+    return Piece([_select(columns, exprs)], columns, dtypes)
+
+
+def _numeric_from(x: str, dtype: str) -> str:
+    if _is_str_dtype(dtype):
+        return f"TRY_CAST({_rtrim(_ltrim(x))} AS FLOAT)"
+    return f"CAST({x} AS FLOAT)"
+
+
+@handles("cast_types")
+def _cast(step, state):
+    columns, dtypes = _schema(step, state)
+    p = step.params
+    if p["formats"]:
+        raise Unsupported("custom date formats cannot be parsed in SQL Server 2019 (use ISO 8601 text)")
+    exprs, new_dtypes, guards = {}, dict(dtypes), []
+    for c, target in p["types"].items():
+        x = sql_ident(c)
+        dtype = str(dtypes.get(c) or "")
+        low = dtype.lower()
+        is_dt = low.startswith(("datetime", "date"))
+        if target in ("int", "float"):
+            if is_dt:
+                num = "CAST(NULL AS FLOAT)"
+            else:
+                num = _numeric_from(x, dtype)
+            out = f"(CASE WHEN {num} = FLOOR({num}) THEN CAST({num} AS BIGINT) END)" if target == "int" else num
+            new_dtypes[c] = "int64" if target == "int" else "float64"
+        elif target == "str":
+            if is_dt:
+                has_time = f"MAX(CASE WHEN CAST({x} AS TIME) <> '00:00:00' THEN 1 ELSE 0 END) OVER ()"
+                out = (f"(CASE WHEN {x} IS NULL THEN NULL WHEN {has_time} = 1 "
+                       f"THEN FORMAT({x}, 'yyyy-MM-dd HH:mm:ss', 'en-US') ELSE FORMAT({x}, 'yyyy-MM-dd', 'en-US') END)")
+            elif low in ("bool", "boolean"):
+                out = f"(CASE {x} WHEN 1 THEN N'True' WHEN 0 THEN N'False' END)"
+            elif low.startswith(("int", "uint")):
+                out = f"CAST({x} AS NVARCHAR(40))"
+            elif _is_str_dtype(dtype):
+                out = x
+            else:
+                raise Unsupported("converting decimal numbers to text follows Python's float repr, "
+                                  "which SQL Server cannot reproduce")
+            new_dtypes[c] = "object"
+        elif target == "bool":
+            if low in ("bool", "boolean"):
+                out = x
+            elif _is_str_dtype(dtype):
+                from databroom.core.backends.common import FALSE_STRINGS, TRUE_STRINGS
+                low_x = f"LOWER({_rtrim(_ltrim(x))})"
+                trues = ", ".join(sql_string(s) for s in sorted(TRUE_STRINGS))
+                falses = ", ".join(sql_string(s) for s in sorted(FALSE_STRINGS))
+                out = f"(CASE WHEN {low_x} IN ({trues}) THEN CAST(1 AS BIT) WHEN {low_x} IN ({falses}) THEN CAST(0 AS BIT) END)"
+            else:
+                out = f"(CASE WHEN {x} = 1 THEN CAST(1 AS BIT) WHEN {x} = 0 THEN CAST(0 AS BIT) END)"
+            new_dtypes[c] = "bool"
+        elif target in ("date", "datetime"):
+            if is_dt:
+                out = f"CAST({x} AS DATETIME2)"
+            elif _is_str_dtype(dtype):
+                t = _rtrim(_ltrim(x))
+                out = (f"COALESCE(TRY_CONVERT(DATETIME2, {t}, 126), TRY_CONVERT(DATETIME2, {t}, 121), "
+                       f"TRY_CONVERT(DATETIME2, {t}, 120), "
+                       f"CASE WHEN {t} LIKE '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' "
+                       f"THEN TRY_CONVERT(DATETIME2, {t}, 23) END)")
+            else:
+                out = "CAST(NULL AS DATETIME2)"
+            if target == "date":
+                out = f"CAST(CAST({out} AS DATE) AS DATETIME2)"
+            new_dtypes[c] = "datetime64[ns]"
+        else:  # category: SQL keeps the values as they are
+            out = x
+        exprs[c] = out
+        if p["errors"] == "raise" and target not in ("str", "category"):
+            guards.append(f"IF EXISTS (SELECT 1 FROM {SRC} WHERE {x} IS NOT NULL AND ({out}) IS NULL)\n    "
+                          + _throw(f"cannot convert some values of column {c} to {target}"))
+    return Piece(guards + [_select(columns, exprs)], columns, new_dtypes)
+
+
+@handles("rename_columns")
+def _rename_many(step, state):
+    columns, dtypes = _schema(step, state)
+    return _rename(columns, dtypes, step.params["mapping"])
+
+
+@handles("sort_rows")
+def _sort(step, state):
+    from databroom.core.ops.structure import _descending
+    columns, dtypes = _schema(step, state)
+    p = step.params
+    by = list(p["by"])
+    order = []
+    for col, desc in zip(by, _descending(by, p["descending"])):
+        order += _order_items(col, desc, p["nulls_last"], dtypes)
+    order.append(ROW)
+    items = [f"ROW_NUMBER() OVER (ORDER BY {', '.join(order)}) AS {ROW}"] + [sql_ident(c) for c in columns]
+    sql = f"SELECT {', '.join(items)}\nINTO {DST}\nFROM {SRC};"
+    return Piece([sql], columns, dtypes)
+
+
+@handles("add_row_index")
+def _row_index(step, state):
+    columns, dtypes = _schema(step, state)
+    name, offset = step.params["name"], int(step.params["offset"])
+    new = [name] + columns
+    expr = f"CAST(ROW_NUMBER() OVER (ORDER BY {ROW}) - 1 + {offset} AS BIGINT)"
+    return Piece([_select(new, {name: expr})], new, {**dtypes, name: "int64"})
+
+
+@handles("one_hot")
+def _one_hot(step, state):
+    columns, dtypes = _schema(step, state)
+    if not step.resolved:
+        raise Unsupported("the categories were not recorded (re-run the pipeline)")
+    p = step.params
+    new = [c for c in columns if c not in p["columns"]]
+    exprs, new_dtypes, guards = {}, {c: dtypes.get(c) for c in new}, []
+    for col in p["columns"]:
+        if str(dtypes.get(col) or "").lower().startswith(("datetime", "date")):
+            raise Unsupported("one_hot on date columns is not exported")
+        text = _is_text(dtypes, col)
+        cats = step.resolved["categories"][col]
+        for value, name in zip(cats, step.resolved["names"][col]):
+            flag = f"CASE WHEN {_eq(sql_ident(col), sql_literal(value), text)} THEN 1 ELSE 0 END"
+            exprs[name] = f"CAST({flag} AS BIT)" if p["dtype"] == "bool" else f"CAST({flag} AS BIGINT)"
+            new.append(name)
+            new_dtypes[name] = "bool" if p["dtype"] == "bool" else "int64"
+        all_values = cats if not p["drop_first"] else None
+        if all_values is not None:
+            known = " OR ".join(_eq(sql_ident(col), sql_literal(v), text) for v in cats) or "1 = 0"
+            guards.append(f"IF EXISTS (SELECT 1 FROM {SRC} WHERE {sql_ident(col)} IS NOT NULL AND NOT ({known}))\n    "
+                          + _throw(f"column {col} has categories that were not present when the code was generated"))
+    return Piece(guards + [_select(new, exprs)], new, new_dtypes)
+
+
+# ---------------------------------------------------------------------------
+# Assembly
+# ---------------------------------------------------------------------------
+
+def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
+    st = _st(state)
+    current = "#s0"
+    counter = 0
+    blocks = []
+    final_columns = None
+    for step, piece in pieces:
+        label = step.origin or step.function
+        title = f"-- Step {step.index}: {label}" + (f" ({step.function})" if step.origin else "")
+        if isinstance(piece, Unsupported):
+            blocks.append(f"{title}\n" + _throw(f"{label} cannot be exported to SQL Server: {piece.reason}"))
+            break
+        if step.output:
+            dst = f"#ds_{step.output}"
+            st.setdefault("outputs", []).append((step.output, piece.columns))
+        else:
+            counter += 1
+            dst = f"#s{counter}"
+        statements = [s.replace(SRC, current).replace(DST, dst) for s in piece.statements]
+        blocks.append(f"{title}\nDROP TABLE IF EXISTS {dst};\n" + "\n".join(statements))
+        if not step.output:
+            current = dst
+            final_columns = piece.columns
+    st["final"] = current
+    st["final_columns"] = final_columns
+    script = "\n\n".join(blocks)
+    import re as _re
+    st["temp_tables"] = ["#s0"] + list(dict.fromkeys(_re.findall(r"INTO (#\w+)", script)))
+    return script
+
+
+def source_options(filename, options) -> Dict[str, Any]:
+    """Source table and row order expression for the template."""
+    import os
+    table = options.get("sql_source_table")
+    if not table:
+        stem = os.path.splitext(os.path.basename(str(filename or "source_table").replace("\\", "/")))[0]
+        table = f"[dbo].{sql_ident(stem or 'source_table')}"
+    order = options.get("sql_order_column")
+    return {"source_table": table, "order_expr": sql_ident(order) if order else "(SELECT NULL)"}
+
+
+def context(state: EmitState) -> Dict[str, Any]:
+    st = _st(state)
+    initial = st.get("initial") or []
+    return {
+        "initial_columns": ", ".join(sql_ident(c) for c in initial),
+        "final_table": st.get("final", "#s0"),
+        "final_columns": ", ".join(sql_ident(c) for c in (st.get("final_columns") or initial)),
+        "outputs": [(alias, ", ".join(sql_ident(c) for c in cols)) for alias, cols in st.get("outputs", [])],
+        "temp_tables": st.get("temp_tables", ["#s0"]),
+    }

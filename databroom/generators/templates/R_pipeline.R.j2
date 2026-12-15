@@ -12,6 +12,13 @@ library(tidyverse)
 library({{ lib }})
 {% endfor %}
 
+{% if r_helpers %}
+# Helper functions (same semantics as Databroom's engines)
+{% for helper in r_helpers %}
+{{ helper }}
+
+{% endfor %}
+{% endif %}
 # Load your dataset
 df_original <- read_csv("{{ filename or 'your_data_file.csv' }}", show_col_types = FALSE)
 cat("Original shape:", nrow(df_original), "rows x", ncol(df_original), "columns\n")

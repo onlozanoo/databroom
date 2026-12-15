@@ -144,8 +144,14 @@ class CodeGenerator:
         body, _ = self.translate(strict=strict)
         return body
 
-    def render_script(self, data_filename=None, engine=None, strict: bool = True) -> str:
-        """Generate the complete script."""
+    def render_script(self, data_filename=None, engine=None, strict: bool = True, **options) -> str:
+        """
+        Generate the complete script.
+
+        SQL options: ``sql_source_table`` (default: the data file name) and
+        ``sql_order_column`` (column that defines the row order of the source
+        table; without it SQL Server's read order is used).
+        """
         body, state = self.translate(strict=strict)
         env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)), trim_blocks=True, lstrip_blocks=True)
         template = env.get_template(self.module.TEMPLATE)
@@ -161,11 +167,14 @@ class CodeGenerator:
         }
         if hasattr(self.module, "context"):
             context.update(self.module.context(state))
+        if hasattr(self.module, "source_options"):
+            context.update(self.module.source_options(data_filename, options))
+        context.update(options)
         return template.render(context)
 
-    def export_code(self, filename, data_filename=None, engine=None, strict: bool = True):
+    def export_code(self, filename, data_filename=None, engine=None, strict: bool = True, **options):
         """Write the complete script to ``filename``."""
-        script = self.render_script(data_filename=data_filename, engine=engine, strict=strict)
+        script = self.render_script(data_filename=data_filename, engine=engine, strict=strict, **options)
         with open(filename, "w", encoding="utf-8") as f:
             f.write(script)
         return filename

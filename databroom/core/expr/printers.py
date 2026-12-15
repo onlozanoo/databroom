@@ -182,7 +182,7 @@ class PolarsPrinter(_Base):
             for i, a in enumerate(n.args):
                 plain = (n.name == "clip" and i > 0 and isinstance(a, Lit)) or (
                     n.name in ("contains", "startswith", "endswith", "matches", "add_days",
-                               "add_months", "round") and i > 0)
+                               "add_months", "round", "format_date") and i > 0)
                 args.append(repr(a.value) if plain else self.print(a))
             return f"db_{n.name}(" + ", ".join(args) + ")"
         raise TypeError(n)
@@ -381,6 +381,8 @@ class RPrinter(_Base):
             return f"as.numeric(as.Date({args[1]}) - as.Date({a0}))"
         if name == "months_between":
             return f"((year({args[1]}) - year({a0})) * 12 + (month({args[1]}) - month({a0})))"
+        if name == "format_date":
+            return f"format({a0}, {args[1]})"
         raise PrintUnsupported(f"function {name}() has no R translation")
 
 
@@ -417,6 +419,29 @@ def sql_literal(value: Any) -> str:
     if isinstance(value, str):
         return sql_string(value)
     raise PrintUnsupported(f"value {value!r} has no SQL literal")
+
+
+def _dotnet_format(fmt: str) -> str:
+    """strftime -> .NET custom format (literal text quoted)."""
+    from databroom.core.expr.functions import DATE_FORMAT_DIRECTIVES
+
+    out = []
+    literal = []
+    i = 0
+    while i < len(fmt):
+        if fmt[i] == "%" and i + 1 < len(fmt):
+            if literal:
+                out.append("'" + "".join(literal).replace("'", "\'") + "'")
+                literal = []
+            token = DATE_FORMAT_DIRECTIVES[fmt[i + 1]]
+            out.append("%" if token == "%" else token)
+            i += 2
+        else:
+            literal.append(fmt[i])
+            i += 1
+    if literal:
+        out.append("'" + "".join(literal).replace("'", "\'") + "'")
+    return "".join(out)
 
 
 class TsqlPrinter(_Base):
@@ -626,6 +651,8 @@ class TsqlPrinter(_Base):
             return f"DATEDIFF(day, {a0}, {args[1]})"
         if name == "months_between":
             return f"DATEDIFF(month, {a0}, {args[1]})"
+        if name == "format_date":
+            return f"FORMAT({a0}, {sql_string(_dotnet_format(n.args[1].value))}, 'en-US')"
         raise PrintUnsupported(f"function {name}() has no SQL Server translation")
 
 

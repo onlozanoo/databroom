@@ -142,6 +142,7 @@ EXPRESSIONS = [
     "add_months(d2, -2)", "month_end(d1)", "month_start(d2)", "days_between(d1, d2)",
     "months_between(d1, d2)", "d2 > date('2024-02-28')", "between(d1, date('2024-01-01'), date('2024-03-01'))",
     "a / b * w + x", "if_else(is_null(x), -1, round(x * 2, 0))",
+    "format_date(d1, '%Y-%m')", "format_date(d2, '%d/%m/%Y %H:%M')", "format_date(d1, 'Q %b %Y')",
 ]
 
 SQL_SKIP = set()

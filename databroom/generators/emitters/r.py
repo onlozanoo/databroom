@@ -149,6 +149,377 @@ def _remove_n_rows(step: Step, state: EmitState):
 
 
 # ---------------------------------------------------------------------------
+# Catalog operations
+# ---------------------------------------------------------------------------
+
+from databroom.core.expr.parser import parse_condition, parse_expression  # noqa: E402
+from databroom.core.expr.printers import R_HELPERS, PrintUnsupported, RPrinter  # noqa: E402
+
+R_OP_HELPERS = {
+    "db_mode": (
+        "db_mode <- function(x) {\n"
+        "  v <- x[!is.na(x)]\n"
+        "  if (length(v) == 0) return(x[NA_integer_])\n"
+        "  u <- sort(unique(v), method = \"radix\")\n"
+        "  u[which.max(tabulate(match(v, u)))]\n"
+        "}"
+    ),
+    "db_zfill": (
+        "db_zfill <- function(x, width) {\n"
+        "  sign <- substr(x, 1, 1) %in% c(\"-\", \"+\")\n"
+        "  body <- ifelse(sign, substring(x, 2), x)\n"
+        "  out <- ifelse(sign, paste0(substr(x, 1, 1), str_pad(body, width - 1, pad = \"0\")),\n"
+        "                str_pad(x, width, pad = \"0\"))\n"
+        "  out[is.na(x)] <- NA_character_\n"
+        "  out\n"
+        "}"
+    ),
+    "db_strip": (
+        "db_strip <- function(x, side = \"both\") {\n"
+        "  ws <- \"[\\\\s\\\\x1c-\\\\x1f\\\\x85\\\\xa0]\"\n"
+        "  if (side %in% c(\"both\", \"left\")) x <- str_remove(x, paste0(\"^\", ws, \"+\"))\n"
+        "  if (side %in% c(\"both\", \"right\")) x <- str_remove(x, paste0(ws, \"+$\"))\n"
+        "  x\n"
+        "}"
+    ),
+    "db_check_cast": (
+        "db_check_cast <- function(x, out, column, target) {\n"
+        "  bad <- !is.na(x) & is.na(out)\n"
+        "  if (any(bad)) stop(sprintf(\"Cannot convert %d value(s) of column '%s' to %s\", sum(bad), column, target))\n"
+        "  out\n"
+        "}"
+    ),
+    "db_to_number": (
+        "db_to_number <- function(x, integer = FALSE) {\n"
+        "  n <- if (is.character(x)) suppressWarnings(as.numeric(db_strip(x))) else as.numeric(x)\n"
+        "  if (integer) n[!is.na(n) & n != floor(n)] <- NA_real_\n"
+        "  n\n"
+        "}"
+    ),
+    "db_parse_iso": (
+        "db_parse_iso <- function(x) {\n"
+        "  x <- db_strip(x)\n"
+        "  out <- as.POSIXct(rep(NA_real_, length(x)), origin = \"1970-01-01\", tz = \"UTC\")\n"
+        "  d <- !is.na(x) & grepl(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}$\", x)\n"
+        "  t <- !is.na(x) & grepl(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\\.[0-9]+)?)?$\", x)\n"
+        "  out[d] <- as.POSIXct(x[d], format = \"%Y-%m-%d\", tz = \"UTC\")\n"
+        "  out[t] <- ymd_hms(sub(\"T\", \" \", x[t]), truncated = 1, tz = \"UTC\", quiet = TRUE)\n"
+        "  out\n"
+        "}"
+    ),
+    "db_temporal_text": (
+        "db_temporal_text <- function(x) {\n"
+        "  only_dates <- all(format(x[!is.na(x)], \"%H:%M:%S\") == \"00:00:00\")\n"
+        "  out <- format(x, if (only_dates) \"%Y-%m-%d\" else \"%Y-%m-%d %H:%M:%S\")\n"
+        "  out[is.na(x)] <- NA_character_\n"
+        "  out\n"
+        "}"
+    ),
+}
+
+_OP_HELPER_DEPS = {"db_to_number": ["db_strip"], "db_parse_iso": ["db_strip"]}
+
+
+def _helper(state: EmitState, name: str) -> None:
+    for dep in _OP_HELPER_DEPS.get(name, []):
+        _helper(state, dep)
+    state.need(name)
+
+
+def _r_dtypes(step: Step):
+    if step.columns_before is None or step.dtypes_before is None:
+        return {}
+    return dict(zip(step.columns_before, step.dtypes_before))
+
+
+def _expr(step: Step, state: EmitState, node, zero_division="null"):
+    printer = RPrinter(_r_dtypes(step), zero_division)
+    try:
+        code = printer.print(node)
+    except PrintUnsupported as exc:
+        raise Unsupported(exc.reason) from None
+    for name in printer.helpers:
+        state.need(name)
+    return code, printer.prechecks
+
+
+def _vector(values) -> str:
+    return "c(" + ", ".join(literal(v) for v in values) + ")"
+
+
+def _is_temporal(step: Step, column: str) -> bool:
+    return str(dict(zip(step.columns_before or [], step.dtypes_before or [])).get(column, "")).lower() \
+        .startswith(("datetime", "date"))
+
+
+@emitter.handles("select_columns")
+def _select_columns(step, state):
+    if not step.resolved:
+        raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
+    cols = strings(step.resolved["columns"])
+    return f"select(all_of({cols}))" if step.params["mode"] == "keep" else f"select(-all_of({cols}))"
+
+
+@emitter.handles("filter_rows")
+def _filter(step, state):
+    code, _ = _expr(step, state, parse_condition(step.params["where"]))
+    state.need("db_bool")
+    return f"filter(db_bool({code}))" if step.params["keep"] else f"filter(!db_bool({code}))"
+
+
+@emitter.handles("derive")
+def _derive(step, state):
+    pieces = []
+    for alias, text in step.params["expressions"].items():
+        code, prechecks = _expr(step, state, parse_expression(text), step.params["zero_division"])
+        for check in prechecks:
+            pieces.append(RStatement(f"with(df, {check})"))
+        pieces.append(f"mutate({ident(alias)} = {code})")
+    return pieces
+
+
+@emitter.handles("handle_missing")
+def _missing(step, state):
+    p = step.params
+    columns = list(p["columns"]) if p["columns"] else step.schema_before()
+    group = list(p["group_by"] or [])
+    columns = [c for c in columns if c not in group]
+    cols = strings(columns)
+    strategy = p["strategy"]
+    if strategy == "drop_any":
+        return f"filter(!if_any(all_of({cols}), is.na))"
+    if strategy == "drop_all":
+        return f"filter(!if_all(all_of({cols}), is.na))"
+    pieces = []
+    if p["add_indicator"]:
+        pieces.append(f"mutate(across(all_of({cols}), is.na, .names = {string('{.col}' + p['indicator_suffix'])}))")
+    grouped = f"group_by(across(all_of({strings(group)})))" if group else None
+    if strategy == "value":
+        value = p["value"]
+        lit = literal(value)
+        if isinstance(value, str) and all(_is_temporal(step, c) for c in columns):
+            lit = f'as.POSIXct({string(value)}, tz = "UTC")'
+        pieces.append(f"mutate(across(all_of({cols}), ~ coalesce(.x, {lit})))")
+        return pieces
+    if strategy in ("mean", "median", "mode"):
+        if strategy == "mode":
+            _helper(state, "db_mode")
+            fill = "db_mode(.x)"
+        else:
+            fill = f"{strategy}(.x, na.rm = TRUE)"
+        if grouped:
+            pieces.append(grouped)
+        pieces.append(f"mutate(across(all_of({cols}), ~ coalesce(.x, {fill})))")
+        if grouped:
+            pieces.append("ungroup()")
+        return pieces
+    # ffill / bfill
+    direction = "down" if strategy == "ffill" else "up"
+    order = list(p["order_by"] or [])
+    if order:
+        pieces.append("mutate(.db_row = row_number())")
+        pieces.append(f"arrange({', '.join(ident(o) for o in order)})")
+    if grouped:
+        pieces.append(grouped)
+    pieces.append(f"fill(all_of({cols}), .direction = {string(direction)})")
+    if grouped:
+        pieces.append("ungroup()")
+    if order:
+        pieces.append("arrange(.db_row)")
+        pieces.append("select(-.db_row)")
+    return pieces
+
+
+@emitter.handles("drop_duplicates")
+def _dups(step, state):
+    p = step.params
+    subset = list(p["subset"]) if p["subset"] else step.schema_before()
+    keep = p["keep"]
+    pieces = ["mutate(.db_row = row_number())"]
+    order = [ident(o) for o in (p["order_by"] or [])]
+    if order:
+        pieces.append(f"arrange({', '.join(order + ['.db_row'])})")
+    pieces.append(f"group_by(across(all_of({strings(subset)})))")
+    cond = {"first": "row_number() == 1L", "last": "row_number() == n()", "none": "n() == 1L"}[keep]
+    pieces += [f"filter({cond})", "ungroup()", "arrange(.db_row)", "select(-.db_row)"]
+    return pieces
+
+
+def _r_repl(repl: str) -> str:
+    """Python replacement -> stringr replacement (\\1 back-references, literal $)."""
+    import re as _re
+    repl = _re.sub(r"\\g<(\d+)>", r"\\\1", repl)
+    return repl
+
+
+@emitter.handles("transform_text")
+def _text_op(step, state):
+    from databroom.core.backends.common import normalize_text_steps
+    fn = ".x"
+    for s in normalize_text_steps(step.params["steps"]):
+        op = s["op"]
+        if op in ("strip", "lstrip", "rstrip"):
+            _helper(state, "db_strip")
+            side = {"strip": "both", "lstrip": "left", "rstrip": "right"}[op]
+            fn = f"db_strip({fn}, {string(side)})"
+        elif op == "lower":
+            fn = f"tolower({fn})"
+        elif op == "upper":
+            fn = f"toupper({fn})"
+        elif op == "remove_accents":
+            state.library("stringi")
+            fn = f'stri_replace_all_regex(stri_trans_nfkd({fn}), "[^\\\\x00-\\\\x7F]", "")'
+        elif op == "collapse_spaces":
+            fn = f'str_replace_all({fn}, "\\\\s+", " ")'
+        elif op == "replace":
+            if s["regex"]:
+                fn = f"str_replace_all({fn}, regex({string(s['pattern'])}), {string(_r_repl(s['repl']))})"
+            else:
+                repl = s["repl"].replace("\\", "\\\\").replace("$", "\\$")
+                fn = f"str_replace_all({fn}, fixed({string(s['pattern'])}), {string(repl)})"
+        elif op == "zfill":
+            _helper(state, "db_zfill")
+            fn = f"db_zfill({fn}, {s['width']})"
+    return f"mutate(across(all_of({strings(step.params['columns'])}), ~ {fn}))"
+
+
+@emitter.handles("replace_values")
+def _replace(step, state):
+    p = step.params
+    if not step.resolved or step.resolved.get("has_dates"):
+        raise Unsupported("the resolved replacement pairs were not recorded or contain dates")
+    pieces = []
+    for col, pairs in step.resolved["pairs"].items():
+        if p["match"] == "exact":
+            cases = ", ".join(f"{literal(o)} ~ {literal(n)}" for o, n in pairs)
+            if p["unmapped"] == "keep":
+                default = ".x"
+            elif p["unmapped"] == "null":
+                default = "NA"
+            else:
+                default = f"if_else(is.na(.x), NA, {literal(p['default'])})"
+            fn = f"case_match(.x, {cases}, .default = {default})"
+        else:
+            fn = ".x"
+            for old, new in pairs:
+                if p["match"] == "regex":
+                    fn = f"str_replace_all({fn}, regex({string(old)}), {string(_r_repl(new))})"
+                else:
+                    repl = new.replace("\\", "\\\\").replace("$", "\\$")
+                    fn = f"str_replace_all({fn}, fixed({string(old)}), {string(repl)})"
+        pieces.append(f"mutate(across(all_of({strings([col])}), ~ {fn}))")
+    return pieces
+
+
+@emitter.handles("cast_types")
+def _cast(step, state):
+    p = step.params
+    dtypes = _r_dtypes(step)
+    exprs = []
+    for col, target in p["types"].items():
+        dtype = str(dtypes.get(col, "")).lower()
+        c = ident(col)
+        if target in ("int", "float"):
+            _helper(state, "db_to_number")
+            out = f"db_to_number({c}, integer = {'TRUE' if target == 'int' else 'FALSE'})"
+        elif target == "str":
+            if dtype.startswith(("datetime", "date")):
+                _helper(state, "db_temporal_text")
+                out = f"db_temporal_text({c})"
+            elif dtype in ("bool", "boolean"):
+                out = f'if_else({c}, "True", "False")'
+            elif dtype.startswith(("int", "uint")):
+                out = f"format({c}, scientific = FALSE, trim = TRUE)"
+                out = f"if_else(is.na({c}), NA_character_, {out})"
+            elif dtype in ("object", "string", "str") or dtype.startswith("string"):
+                out = f"as.character({c})"
+            else:
+                raise Unsupported("converting decimal numbers to text follows Python's float repr, "
+                                  "which R does not reproduce")
+        elif target == "bool":
+            if dtype in ("bool", "boolean"):
+                out = c
+            elif dtype in ("object", "string", "str"):
+                from databroom.core.backends.common import FALSE_STRINGS, TRUE_STRINGS
+                _helper(state, "db_strip")
+                low = f"tolower(db_strip({c}))"
+                out = (f"case_when({low} %in% {_vector(sorted(TRUE_STRINGS))} ~ TRUE, "
+                       f"{low} %in% {_vector(sorted(FALSE_STRINGS))} ~ FALSE, .default = NA)")
+            else:
+                out = f"case_when({c} == 1 ~ TRUE, {c} == 0 ~ FALSE, .default = NA)"
+        elif target in ("date", "datetime"):
+            fmt = (p["formats"] or {}).get(col)
+            if dtype.startswith(("datetime", "date")):
+                out = f'as.POSIXct({c}, tz = "UTC")'
+            elif fmt:
+                out = f'as.POSIXct({c}, format = {string(fmt)}, tz = "UTC")'
+            else:
+                _helper(state, "db_parse_iso")
+                out = f"db_parse_iso({c})"
+            if target == "date":
+                out = f'as.POSIXct(as.Date({out}), tz = "UTC")'
+        else:
+            out = f"as.factor({c})"
+        if p["errors"] == "raise":
+            _helper(state, "db_check_cast")
+            out = f"db_check_cast({c}, {out}, {string(col)}, {string(target)})"
+        exprs.append(f"{c} = {out}")
+    return f"mutate({', '.join(exprs)})"
+
+
+@emitter.handles("rename_columns")
+def _rename_many(step, state):
+    items = ", ".join(f"{ident(new)} = {ident(old)}" for old, new in step.params["mapping"].items())
+    return f"rename({items})"
+
+
+@emitter.handles("sort_rows")
+def _sort(step, state):
+    from databroom.core.ops.structure import _descending
+    p = step.params
+    by = list(p["by"])
+    keys = []
+    for col, desc in zip(by, _descending(by, p["descending"])):
+        if not p["nulls_last"]:
+            keys.append(f"!is.na({ident(col)})")
+        keys.append(f"desc({ident(col)})" if desc else ident(col))
+    return f"arrange({', '.join(keys)})"
+
+
+@emitter.handles("add_row_index")
+def _row_index(step, state):
+    name, offset = step.params["name"], int(step.params["offset"])
+    return f"mutate({ident(name)} = row_number() - 1L + {offset}L, .before = 1)"
+
+
+@emitter.handles("one_hot")
+def _one_hot(step, state):
+    if not step.resolved:
+        raise Unsupported("the categories were not recorded (re-run the pipeline)")
+    p = step.params
+    exprs = []
+    for col in p["columns"]:
+        if _is_temporal(step, col):
+            raise Unsupported("one_hot on date columns is not exported")
+        for value, name in zip(step.resolved["categories"][col], step.resolved["names"][col]):
+            flag = f"coalesce({ident(col)} == {literal(value)}, FALSE)"
+            exprs.append(f"{ident(name)} = {'as.integer(' + flag + ')' if p['dtype'] == 'int' else flag}")
+    return [f"mutate({', '.join(exprs)})", f"select(-all_of({strings(p['columns'])}))"]
+
+
+def context(state: EmitState):
+    helpers = []
+    for name in state.helpers:
+        if name in R_HELPERS:
+            helpers.append(R_HELPERS[name])
+        elif name in R_OP_HELPERS:
+            helpers.append(R_OP_HELPERS[name])
+    if any(h in state.helpers for h in ("db_parse_iso",)):
+        state.library("lubridate")
+    return {"r_helpers": helpers}
+
+
+# ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------
 
@@ -168,6 +539,22 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
             lines.append(f"stop({string(f'databroom: step {step.index} ({step.origin or step.function}) has no faithful R translation: {piece.reason}')})")
             break
         if piece is None:
+            continue
+        if isinstance(piece, list):
+            if step.output:
+                flush()
+                verbs = [p for p in piece if not isinstance(p, RStatement)]
+                for p in piece:
+                    if isinstance(p, RStatement):
+                        lines.append(p.code)
+                lines.append(f"datasets[[{string(step.output)}]] <- df %>%\n  " + " %>%\n  ".join(verbs))
+                continue
+            for p in piece:
+                if isinstance(p, RStatement):
+                    flush()
+                    lines.append(p.code)
+                else:
+                    chain.append(p)
             continue
         if isinstance(piece, RStatement):
             flush()

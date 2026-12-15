@@ -196,10 +196,10 @@ class Broom:
     # Generic operation access and named datasets
     # ------------------------------------------------------------------
 
-    def apply(self, operation: str, *args, **params):
+    def apply(self, operation_name: str, /, *args, **params):
         """Run any registered operation by name: broom.apply("filter_rows", where="age >= 18")."""
-        debug_log(f"Broom.apply {operation} args={args} params={params}", "BROOM")
-        self.pipeline.execute_operation(operation, *args, **params)
+        debug_log(f"Broom.apply {operation_name} args={args} params={params}", "BROOM")
+        self.pipeline.execute_operation(operation_name, *args, **params)
         return self
 
     def add_dataset(self, alias: str, source, **read_options):

@@ -212,9 +212,15 @@ class _Converter:
             raise ExpressionError("isin() requires a literal list: isin(x, ['a', 'b'])")
         if name == "isin" and any(v is None for v in args[1].values):
             raise ExpressionError("isin() lists cannot contain None; combine with is_null(x)")
-        if name in ("contains", "startswith", "endswith", "matches"):
+        if name in ("contains", "startswith", "endswith", "matches", "format_date"):
             if not (isinstance(args[1], Lit) and isinstance(args[1].value, str)):
                 raise ExpressionError(f"The second argument of {name}() must be a text literal")
+            if name == "format_date":
+                from databroom.core.expr.functions import check_date_format
+                try:
+                    check_date_format(args[1].value)
+                except ValueError as exc:
+                    raise ExpressionError(str(exc)) from None
             if name == "matches":
                 try:
                     re.compile(args[1].value)

@@ -363,6 +363,11 @@ def db_days_between(start, end):
     return days.dt.days
 
 
+def db_format_date(x, fmt):
+    s = db_dt(x, "format_date")
+    return s.dt.strftime(fmt).where(s.notna())
+
+
 def db_months_between(start, end):
     s = db_dt(start, "months_between")
     e = db_dt(end, "months_between")

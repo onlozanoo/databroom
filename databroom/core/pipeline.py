@@ -92,7 +92,7 @@ class CleaningPipeline:
     # Execution
     # ------------------------------------------------------------------
 
-    def execute_operation(self, operation, *args, **kwargs):
+    def execute_operation(self, operation, /, *args, **kwargs):
         """
         Execute a registered operation on the current DataFrame.
 
@@ -120,6 +120,8 @@ class CleaningPipeline:
             record_args = ()
             call = spec.call_kwargs(record_kwargs, datasets=self.datasets, engine=detect_backend(before))
             output = call.pop("output", None)
+            if spec.resolve is not None:
+                extra["resolved"] = spec.resolve(before, **call)
             result = spec.impl(before, **call)
             if output:
                 self.datasets.add(output, result, derived=True, step=len(self.history_list))
