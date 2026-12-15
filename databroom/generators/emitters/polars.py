@@ -303,3 +303,84 @@ def _window(step, state):
     from databroom.core.backends.polars import groups
     from databroom.generators.emitters.pandas import window_lines
     return window_lines(step, state, groups)
+
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+@emitter.handles("validate")
+def _validate(step, state):
+    from databroom.core.backends.polars import validation as V
+    from databroom.generators.emitters.pandas import _summary_plans
+    if not step.resolved:
+        raise Unsupported("the validation plan was not recorded (re-run the pipeline)")
+    p = step.params
+    plans = step.resolved["plans"]
+    lines = [f"_t = {SRC}"]
+    for plan in plans:
+        special = plan.get("special")
+        if special is None:
+            printer = _printer(step)
+            code = printer.print(parse_expression(plan["expr"]))
+            _use(state, printer)
+            lines.append(f"_t = _t.with_columns(({code}).cast(pl.Boolean).fill_null(False).alias({plan['flag']!r}))")
+        elif special["kind"] == "unique":
+            _inline(state, V.unique_flag)
+            lines.append(f"_t = _t.with_columns(unique_flag({SRC}, {special['columns']!r}).alias({plan['flag']!r}))")
+        elif special["kind"] == "monotonic":
+            _inline(state, V.monotonic_flag)
+            lines.append(f"_t = _t.with_columns(monotonic_flag({SRC}, {special['column']!r}, {special['group_by']!r}, "
+                         f"{special['order_by']!r}, {special['strict']!r}, {special['decreasing']!r})"
+                         f".alias({plan['flag']!r}))")
+        else:
+            _inline(state, V.referential_flag)
+            lines.append(f"_t = _t.with_columns(referential_flag({SRC}, {special['columns']!r}, "
+                         f"datasets[{special['other']!r}], {special['other_columns']!r}).alias({plan['flag']!r}))")
+        if plan.get("magnitude_expr"):
+            printer = _printer(step)
+            code = printer.print(parse_expression(plan["magnitude_expr"]))
+            _use(state, printer)
+            lines.append(f"_t = _t.with_columns(({code}).alias({plan['magnitude']!r}))")
+    flags = [plan["flag"] for plan in plans]
+    if p["mode"] == "flag":
+        lines.append(f"{DST} = _t")
+    elif p["mode"] == "failures":
+        columns = ", ".join(f"pl.col({f!r})" for f in flags)
+        lines.append(f"{DST} = _t.filter(~pl.all_horizontal([{columns}]))")
+    else:
+        _inline(state, V.summary)
+        lines.append(f"{DST} = summary(_t, {p['group_by']!r}, {_summary_plans(plans)!r})")
+    return lines
+
+
+@emitter.handles("reconcile")
+def _reconcile(step, state):
+    from databroom.core.backends.polars import multi
+    from databroom.core.backends.polars import validation as V
+    from databroom.generators.emitters.pandas import RECONCILE_KEY_PLANS, reconcile_keys, value_plans
+    if not step.resolved:
+        raise Unsupported("the reconciliation plan was not recorded (re-run the pipeline)")
+    p = step.params
+    keys, right_keys = reconcile_keys(step)
+    compare = step.resolved["compare"]
+    _inline(state, V.reconcile, multi.duplicated_keys)
+    lines = [f"_other = datasets[{p['other']!r}]",
+             f"if duplicated_keys({SRC}, {keys!r}) or duplicated_keys(_other, {right_keys!r}):\n"
+             f"    raise ValueError('reconcile needs unique keys on both sides')",
+             f"_d = reconcile({SRC}, _other, {keys!r}, {right_keys!r}, {compare!r}, {p['tolerance']!r}, "
+             f"{p['relative']!r})"]
+    if p["mode"] == "detail":
+        lines.append(f"{DST} = _d")
+    elif p["mode"] == "mismatches":
+        lines.append(f"{DST} = _d.filter(~pl.col('_match'))")
+    else:
+        _inline(state, V.summary)
+        lines += ["_f = _d.with_columns((pl.col('_status') != 'left_only').alias('__in_right'), "
+                  "(pl.col('_status') != 'right_only').alias('__in_left'))",
+                  f"_parts = [summary(_f, None, {RECONCILE_KEY_PLANS!r})]"]
+        if compare:
+            lines += ["_both = _d.filter(pl.col('_status') == 'both')",
+                      f"_parts.append(summary(_both, None, {value_plans(step)!r}))"]
+        lines.append(f"{DST} = pl.concat(_parts, how='vertical_relaxed')")
+    return lines

@@ -732,6 +732,157 @@ def _window(step, state):
     return pieces
 
 
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+R_OP_HELPERS.update({
+    "db_summary": (
+        "db_summary <- function(frame, group_by, checks) {\n"
+        "  frame <- mutate(frame, .db_pos = row_number())\n"
+        "  out <- lapply(checks, function(ck) {\n"
+        "    g <- if (length(group_by)) group_by(frame, across(all_of(group_by))) else frame\n"
+        "    mag <- if (is.null(ck$magnitude)) rep(NA_real_, nrow(frame)) else abs(as.numeric(frame[[ck$magnitude]]))\n"
+        "    g <- mutate(g, .db_fail = !.data[[ck$flag]], .db_mag = mag[.db_pos])\n"
+        "    s <- summarise(g, .db_first = min(.db_pos, Inf), n_rows = n(), n_failed = sum(.db_fail),\n"
+        "                   sum_abs_diff = if (is.null(ck$magnitude)) NA_real_ else sum(.db_mag, na.rm = TRUE),\n"
+        "                   max_abs_diff = if (is.null(ck$magnitude) || all(is.na(.db_mag))) NA_real_ else max(.db_mag, na.rm = TRUE),\n"
+        "                   .groups = \"drop\")\n"
+        "    s <- arrange(s, .db_first)\n"
+        "    mutate(s, check = ck$name, type = ck$type, columns = ck$columns,\n"
+        "           pct_failed = if_else(n_rows > 0, n_failed / n_rows * 100, NA_real_),\n"
+        "           passed = n_failed == 0 | (n_rows > 0 & coalesce(pct_failed <= ck$max_failed_pct, FALSE)))\n"
+        "  })\n"
+        "  bind_rows(out) %>% select(all_of(c(group_by, \"check\", \"type\", \"columns\", \"n_rows\", \"n_failed\",\n"
+        "                                      \"pct_failed\", \"passed\", \"sum_abs_diff\", \"max_abs_diff\")))\n"
+        "}"
+    ),
+    "db_reconcile": (
+        "db_reconcile <- function(x, y, keys, rkeys, compare, numeric, tol, relative) {\n"
+        "  xk <- x %>% mutate(.db_l = row_number()) %>% select(all_of(keys), .db_l, all_of(compare))\n"
+        "  yk <- y %>% mutate(.db_r = row_number()) %>% select(all_of(rkeys), .db_r, all_of(compare))\n"
+        "  names(yk)[seq_along(rkeys)] <- keys\n"
+        "  for (c in compare) { xk <- rename(xk, !!paste0(c, \"_left\") := !!c); yk <- rename(yk, !!paste0(c, \"_right\") := !!c) }\n"
+        "  d <- full_join(xk, yk, by = keys, na_matches = \"never\", relationship = \"one-to-one\") %>%\n"
+        "    arrange(is.na(.db_l), .db_l, .db_r) %>%\n"
+        "    mutate(`_status` = case_when(is.na(.db_l) ~ \"right_only\", is.na(.db_r) ~ \"left_only\", .default = \"both\"))\n"
+        "  out <- d %>% select(all_of(keys), `_status`)\n"
+        "  all_match <- d$`_status` == \"both\"\n"
+        "  for (c in compare) {\n"
+        "    a <- d[[paste0(c, \"_left\")]]; b <- d[[paste0(c, \"_right\")]]\n"
+        "    out[[paste0(c, \"_left\")]] <- a; out[[paste0(c, \"_right\")]] <- b\n"
+        "    if (c %in% numeric) {\n"
+        "      diff <- as.numeric(a) - as.numeric(b)\n"
+        "      out[[paste0(c, \"_diff\")]] <- diff\n"
+        "      limit <- if (relative) tol * abs(as.numeric(b)) else tol\n"
+        "      m <- coalesce(abs(diff) <= limit, FALSE)\n"
+        "    } else {\n"
+        "      m <- coalesce(a == b, FALSE)\n"
+        "    }\n"
+        "    m <- (m | (is.na(a) & is.na(b))) & d$`_status` == \"both\"\n"
+        "    out[[paste0(c, \"_match\")]] <- m\n"
+        "    all_match <- all_match & m\n"
+        "  }\n"
+        "  out$`_match` <- all_match\n"
+        "  out\n"
+        "}"
+    ),
+})
+
+
+def _r_list(plans):
+    items = []
+    for p in plans:
+        mag = string(p["magnitude"]) if p.get("magnitude") else "NULL"
+        items.append(f"list(name = {string(p['name'])}, type = {string(p['type'])}, columns = {string(p['columns'])}, "
+                     f"flag = {string(p['flag'])}, magnitude = {mag}, max_failed_pct = {p['max_failed_pct']!r})")
+    return "list(" + ", ".join(items) + ")"
+
+
+@emitter.handles("validate")
+def _validate(step, state):
+    if not step.resolved:
+        raise Unsupported("the validation plan was not recorded (re-run the pipeline)")
+    p = step.params
+    plans = step.resolved["plans"]
+    lines = [".db_t <- df"]
+    for plan in plans:
+        special = plan.get("special")
+        flag = ident(plan["flag"])
+        if special is None:
+            code, _ = _expr(step, state, parse_expression(plan["expr"]))
+            state.need("db_bool")
+            lines.append(f".db_t <- .db_t %>% mutate({flag} = db_bool({code}))")
+        elif special["kind"] == "unique":
+            cols = strings(special["columns"])
+            lines.append(f".db_t <- .db_t %>% group_by(across(all_of({cols}))) %>% "
+                         f"mutate({flag} = n() == 1L | if_any(all_of({cols}), is.na)) %>% ungroup()")
+        elif special["kind"] == "monotonic":
+            col = ident(special["column"])
+            op = ("<" if special["strict"] else "<=") if special["decreasing"] else (">" if special["strict"] else ">=")
+            chain = ".db_t %>% mutate(.db_row = row_number())"
+            if special["order_by"]:
+                chain += f" %>% arrange({', '.join(ident(o) for o in special['order_by'])})"
+            if special["group_by"]:
+                chain += f" %>% group_by(across(all_of({strings(special['group_by'])})))"
+            chain += (f" %>% mutate(.db_prev = lag({col}), {flag} = coalesce({col} {op} .db_prev, FALSE) | "
+                      f"is.na({col}) | is.na(.db_prev))")
+            if special["group_by"]:
+                chain += " %>% ungroup()"
+            chain += " %>% arrange(.db_row) %>% select(-.db_row, -.db_prev)"
+            lines.append(f".db_t <- {chain}")
+        else:
+            cols, ocols = special["columns"], special["other_columns"]
+            by = "join_by(" + ", ".join(f"{ident(a)} == {ident(b)}" for a, b in zip(cols, ocols)) + ")"
+            lines.append(f".db_ref <- datasets[[{string(special['other'])}]] %>% "
+                         f"filter(if_all(all_of({strings(ocols)}), ~ !is.na(.x))) %>% "
+                         f"distinct(across(all_of({strings(ocols)}))) %>% mutate(.db_hit = TRUE)")
+            lines.append(f".db_t <- .db_t %>% left_join(.db_ref, by = {by}, na_matches = \"never\") %>% "
+                         f"mutate({flag} = coalesce(.db_hit, FALSE) | if_any(all_of({strings(cols)}), is.na)) %>% "
+                         f"select(-.db_hit)")
+        if plan.get("magnitude_expr"):
+            code, _ = _expr(step, state, parse_expression(plan["magnitude_expr"]))
+            lines.append(f".db_t <- .db_t %>% mutate({ident(plan['magnitude'])} = {code})")
+    flags = " & ".join(ident(pl["flag"]) for pl in plans)
+    target = f"datasets[[{string(step.output)}]]" if step.output else "df"
+    if p["mode"] == "flag":
+        lines.append(f"{target} <- .db_t")
+    elif p["mode"] == "failures":
+        lines.append(f"{target} <- .db_t %>% filter(!({flags}))")
+    else:
+        _helper(state, "db_summary")
+        lines.append(f"{target} <- db_summary(.db_t, {strings(p['group_by'] or [])}, {_r_list(plans)})")
+    return [RStatement("\n".join(lines))]
+
+
+@emitter.handles("reconcile")
+def _reconcile(step, state):
+    from databroom.generators.emitters.pandas import RECONCILE_KEY_PLANS, reconcile_keys, value_plans
+    if not step.resolved:
+        raise Unsupported("the reconciliation plan was not recorded (re-run the pipeline)")
+    p = step.params
+    keys, right_keys = reconcile_keys(step)
+    compare = step.resolved["compare"]
+    _helper(state, "db_reconcile")
+    target = f"datasets[[{string(step.output)}]]" if step.output else "df"
+    rel = "TRUE" if p["relative"] else "FALSE"
+    lines = [f".db_d <- db_reconcile(df, datasets[[{string(p['other'])}]], {strings(keys)}, {strings(right_keys)}, "
+             f"{strings(compare)}, {strings(step.resolved['numeric'])}, {p['tolerance']!r}, {rel})"]
+    if p["mode"] == "detail":
+        lines.append(f"{target} <- .db_d")
+    elif p["mode"] == "mismatches":
+        lines.append(f"{target} <- .db_d %>% filter(!`_match`)")
+    else:
+        _helper(state, "db_summary")
+        lines.append(".db_f <- .db_d %>% mutate(`__in_right` = `_status` != \"left_only\", "
+                     "`__in_left` = `_status` != \"right_only\")")
+        parts = [f"db_summary(.db_f, character(0), {_r_list(RECONCILE_KEY_PLANS)})"]
+        if compare:
+            parts.append(f"db_summary(.db_d %>% filter(`_status` == \"both\"), character(0), {_r_list(value_plans(step))})")
+        lines.append(f"{target} <- bind_rows({', '.join(parts)})")
+    return [RStatement("\n".join(lines))]
+
+
 def context(state: EmitState):
     helpers = []
     for name in state.helpers:
@@ -764,6 +915,10 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
             lines.append(f"stop({string(f'databroom: step {step.index} ({step.origin or step.function}) has no faithful R translation: {piece.reason}')})")
             break
         if piece is None:
+            continue
+        if isinstance(piece, list) and all(isinstance(x, RStatement) for x in piece):
+            flush()
+            lines.extend(x.code for x in piece)
             continue
         if isinstance(piece, list):
             if step.output:

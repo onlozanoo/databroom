@@ -155,6 +155,9 @@ class OperationSpec:
     # Data-dependent details recorded in the history for code generation,
     # e.g. the categories of one_hot: resolve(df, **params) -> JSON dict
     resolve: Optional[Callable[..., Dict[str, Any]]] = None
+    # Datasets referenced inside composite parameters (e.g. referential checks):
+    # dataset_refs(params) -> [alias, ...]; they are passed as _datasets={alias: df}
+    dataset_refs: Optional[Callable[[Dict[str, Any]], List[str]]] = None
 
     @property
     def is_preset(self) -> bool:
@@ -240,6 +243,14 @@ class OperationSpec:
     def call_kwargs(self, record: Dict[str, Any], datasets=None, engine: Optional[str] = None) -> Dict[str, Any]:
         """Turn recorded parameters into implementation kwargs (aliases -> DataFrames)."""
         kwargs = dict(record)
+        if self.dataset_refs is not None:
+            refs = {}
+            for alias in self.dataset_refs(record):
+                if datasets is None:
+                    raise OperationError(f"{self.name}: dataset '{alias}' can only be resolved in a pipeline "
+                                         "(use broom.add_dataset)")
+                refs[alias] = datasets.get(alias, engine=engine)
+            kwargs["_datasets"] = refs
         if "_aliases" in inspect.signature(self.impl).parameters:
             kwargs["_aliases"] = {p.name: kwargs.get(p.name) for p in self.dataset_params()
                                   if not _engine.is_dataframe(kwargs.get(p.name))}
@@ -518,7 +529,7 @@ def register_legacy(func, category: str, summary: Optional[str] = None,
 def operation(name: Optional[str] = None, *, category: str, params: Sequence[Param],
               kind: str = TRANSFORM, summary: Optional[str] = None,
               order_sensitive: bool = False, supports_output: bool = False,
-              expand=None, example: Optional[Dict[str, Any]] = None, resolve=None):
+              expand=None, example: Optional[Dict[str, Any]] = None, resolve=None, dataset_refs=None):
     """
     Register a new operation.
 
@@ -567,6 +578,7 @@ def operation(name: Optional[str] = None, *, category: str, params: Sequence[Par
             supports_output=supports_output,
             example=example,
             resolve=resolve,
+            dataset_refs=dataset_refs,
         )
         register(spec)
         return public

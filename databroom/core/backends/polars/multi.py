@@ -18,10 +18,21 @@ def _not_null(df: pl.DataFrame, keys: List[str]) -> pl.Expr:
     return pl.all_horizontal(exprs)
 
 
+def align_keys(lk: pl.DataFrame, rk: pl.DataFrame, keys: List[str]):
+    """Cast numeric keys of different dtypes (e.g. Int64 vs Float64) to Float64, as pandas does."""
+    casts = [k for k in keys if lk.schema[k] != rk.schema[k]
+             and lk.schema[k].is_numeric() and rk.schema[k].is_numeric()]
+    if casts:
+        lk = lk.with_columns([pl.col(k).cast(pl.Float64) for k in casts])
+        rk = rk.with_columns([pl.col(k).cast(pl.Float64) for k in casts])
+    return lk, rk
+
+
 def _pairs(left: pl.DataFrame, right: pl.DataFrame, left_on: List[str], right_on: List[str]) -> pl.DataFrame:
     lk = left.select(left_on).with_row_index(_L).filter(_not_null(left, left_on))
     rk = right.select(right_on).with_row_index(_R).filter(_not_null(right, right_on))
     rk = rk.rename(dict(zip(right_on, left_on)))
+    lk, rk = align_keys(lk, rk, left_on)
     return lk.join(rk, on=left_on, how="inner").select(
         pl.col(_L).cast(pl.Int64), pl.col(_R).cast(pl.Int64))
 
@@ -34,6 +45,7 @@ def estimate_rows(left: pl.DataFrame, right: pl.DataFrame, left_on: List[str], r
         return left.height
     lk = left.select(left_on).filter(_not_null(left, left_on))
     rk = right.select(right_on).filter(_not_null(right, right_on)).rename(dict(zip(right_on, left_on)))
+    lk, rk = align_keys(lk, rk, left_on)
     lc = lk.group_by(left_on).len("nl")
     rc = rk.group_by(left_on).len("nr")
     both = lc.join(rc, on=left_on, how="inner")

@@ -936,6 +936,184 @@ def _window(step, state):
 
 
 # ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+SUMMARY = ["check", "type", "columns", "n_rows", "n_failed", "pct_failed", "passed", "sum_abs_diff", "max_abs_diff"]
+
+
+def _summary_sql(table, group_by, plans, dtypes, start_index=0):
+    """UNION ALL of one grouped aggregate per check (check order, then group first appearance)."""
+    parts = []
+    for i, plan in enumerate(plans):
+        flag = sql_ident(plan["flag"])
+        mag = sql_ident(plan["magnitude"]) if plan.get("magnitude") else None
+        keys = [i2 for g in group_by for i2 in _key(g, dtypes)]
+        key_items = [f"MIN({sql_ident(g)}) AS {sql_ident(g)}" if _is_text(dtypes, g) else sql_ident(g)
+                     for g in group_by]
+        fails = f"SUM(CASE WHEN {flag} = 1 THEN 0 ELSE 1 END)"
+        n_failed = f"COALESCE({fails}, 0)"
+        pct = f"CAST(100 AS FLOAT) * {fails} / NULLIF(COUNT(*), 0)"
+        passed = (f"CAST(CASE WHEN COALESCE({fails}, 0) = 0 OR (COUNT(*) > 0 AND "
+                  f"CAST(100 AS FLOAT) * {fails} / COUNT(*) <= {plan['max_failed_pct']!r}) THEN 1 ELSE 0 END AS BIT)")
+        sum_diff = f"CAST(COALESCE(SUM(ABS({mag})), 0) AS FLOAT)" if mag else "CAST(NULL AS FLOAT)"
+        max_diff = f"CAST(MAX(ABS({mag})) AS FLOAT)" if mag else "CAST(NULL AS FLOAT)"
+        items = [f"{start_index + i} AS [_db_check]", f"{'MIN(' + ROW + ')' if group_by else '0'} AS [_db_first]"] + key_items + [
+            f"{sql_string(plan['name'])} AS [check]", f"{sql_string(plan['type'])} AS [type]",
+            f"{sql_string(plan['columns'])} AS [columns]", "COUNT(*) AS [n_rows]", f"{n_failed} AS [n_failed]",
+            f"{pct} AS [pct_failed]", f"{passed} AS [passed]", f"{sum_diff} AS [sum_abs_diff]",
+            f"{max_diff} AS [max_abs_diff]"]
+        sql = f"SELECT {', '.join(items)} FROM {table}"
+        if keys:
+            sql += f" GROUP BY {', '.join(keys)}"
+        parts.append(sql)
+    return parts
+
+
+def _summary_statement(parts, group_by):
+    cols = ", ".join(sql_ident(c) for c in list(group_by) + SUMMARY)
+    return (f"SELECT ROW_NUMBER() OVER (ORDER BY [_db_check], [_db_first]) AS {ROW}, {cols}\nINTO {DST}\nFROM (\n"
+            + "\n  UNION ALL\n".join("  " + part for part in parts) + "\n) AS s;")
+
+
+@handles("validate")
+def _validate(step, state):
+    columns, dtypes = _schema(step, state)
+    if not step.resolved:
+        raise Unsupported("the validation plan was not recorded (re-run the pipeline)")
+    p = step.params
+    plans = step.resolved["plans"]
+    exprs = {}
+    new_cols = list(columns)
+    new_dtypes = dict(dtypes)
+    for plan in plans:
+        special = plan.get("special")
+        if special is None:
+            printer = _printer(dtypes)
+            value = printer.value(parse_expression(plan["expr"]))
+        elif special["kind"] == "unique":
+            cols = special["columns"]
+            nulls = " OR ".join(f"{sql_ident(c)} IS NULL" for c in cols)
+            part = ", ".join(i for c in cols for i in _key(c, dtypes))
+            value = (f"CAST(CASE WHEN {nulls} THEN 1 WHEN COUNT(*) OVER (PARTITION BY {part}) = 1 THEN 1 "
+                     f"ELSE 0 END AS BIT)")
+        elif special["kind"] == "monotonic":
+            col = sql_ident(special["column"])
+            keys = [i for g in (special["group_by"] or []) for i in _key(g, dtypes)]
+            part = ("PARTITION BY " + ", ".join(keys) + " ") if keys else ""
+            prev = f"LAG({col}) OVER ({part}ORDER BY {_window_order(special['order_by'], dtypes)})"
+            op = ("<" if special["strict"] else "<=") if special["decreasing"] else (">" if special["strict"] else ">=")
+            value = (f"CAST(CASE WHEN {col} IS NULL OR {prev} IS NULL THEN 1 WHEN {col} {op} {prev} THEN 1 "
+                     f"ELSE 0 END AS BIT)")
+        else:
+            cols, ocols = special["columns"], special["other_columns"]
+            nulls = " OR ".join(f"t.{sql_ident(c)} IS NULL" for c in cols)
+            conds = []
+            for c, o in zip(cols, ocols):
+                conds.append(_eq(f"t.{sql_ident(c)}", f"r.{sql_ident(o)}", _is_text(dtypes, c)))
+            value = (f"CAST(CASE WHEN {nulls} THEN 1 WHEN EXISTS (SELECT 1 FROM {_dataset_table(special['other'])} "
+                     f"AS r WHERE {' AND '.join(conds)}) THEN 1 ELSE 0 END AS BIT)")
+        exprs[plan["flag"]] = value
+        new_cols.append(plan["flag"])
+        new_dtypes[plan["flag"]] = "bool"
+        if plan.get("magnitude_expr"):
+            exprs[plan["magnitude"]] = _printer(dtypes).value(parse_expression(plan["magnitude_expr"]))
+            new_cols.append(plan["magnitude"])
+            new_dtypes[plan["magnitude"]] = "float64"
+    flags_table = f"#v{step.index}"
+    flags_sql = _select(new_cols, exprs, qualifier="t.").replace(DST, flags_table)
+    statements = [f"DROP TABLE IF EXISTS {flags_table};", flags_sql]
+    if p["mode"] == "flag":
+        statements.append(f"SELECT {_cols_sql(new_cols)}\nINTO {DST}\nFROM {flags_table};")
+        return Piece(statements, new_cols, new_dtypes)
+    if p["mode"] == "failures":
+        cond = " AND ".join(f"{sql_ident(pl['flag'])} = 1" for pl in plans)
+        statements.append(f"SELECT {_cols_sql(new_cols)}\nINTO {DST}\nFROM {flags_table}\nWHERE NOT ({cond});")
+        return Piece(statements, new_cols, new_dtypes)
+    group = list(p["group_by"] or [])
+    statements.append(_summary_statement(_summary_sql(flags_table, group, plans, new_dtypes), group))
+    out_dtypes = {g: dtypes.get(g) for g in group}
+    out_dtypes.update({"check": "object", "type": "object", "columns": "object", "passed": "bool"})
+    return Piece(statements, group + SUMMARY, out_dtypes)
+
+
+@handles("reconcile")
+def _reconcile(step, state):
+    from databroom.generators.emitters.pandas import RECONCILE_KEY_PLANS, reconcile_keys, value_plans
+    columns, dtypes = _schema(step, state)
+    if not step.resolved:
+        raise Unsupported("the reconciliation plan was not recorded (re-run the pipeline)")
+    p = step.params
+    keys, rkeys = reconcile_keys(step)
+    compare = step.resolved["compare"]
+    numeric = set(step.resolved["numeric"])
+    other = step.resolved["other"]
+    odt = dict(zip(other["columns"], other["dtypes"]))
+    table = _dataset_table(p["other"])
+    statements = []
+    for src_table, k, dts, label in ((SRC, keys, dtypes, "the current data"), (table, rkeys, odt, "the other dataset")):
+        notnull = " AND ".join(f"{sql_ident(c)} IS NOT NULL" for c in k)
+        statements.append(f"IF EXISTS (SELECT 1 FROM {src_table} WHERE {notnull} GROUP BY {_group_keys(k, dts, '')} "
+                          f"HAVING COUNT(*) > 1)\n    " + _throw(f"reconcile needs unique keys: {label} has duplicates"))
+    cond = _key_cond(keys, rkeys, dtypes, odt)
+    items = [f"COALESCE(l.{sql_ident(k)}, r.{sql_ident(rk)}) AS {sql_ident(k)}" for k, rk in zip(keys, rkeys)]
+    status = (f"CASE WHEN l.{ROW} IS NULL THEN N'right_only' WHEN r.{ROW} IS NULL THEN N'left_only' "
+              f"ELSE N'both' END")
+    items.append(f"{status} AS [_status]")
+    both = f"l.{ROW} IS NOT NULL AND r.{ROW} IS NOT NULL"
+    out_cols = list(keys) + ["_status"]
+    out_dtypes = {k: dtypes.get(k) for k in keys}
+    out_dtypes["_status"] = "object"
+    matches = []
+    for c in compare:
+        a, b = f"l.{sql_ident(c)}", f"r.{sql_ident(c)}"
+        items += [f"{a} AS {sql_ident(c + '_left')}", f"{b} AS {sql_ident(c + '_right')}"]
+        out_cols += [f"{c}_left", f"{c}_right"]
+        out_dtypes[f"{c}_left"], out_dtypes[f"{c}_right"] = dtypes.get(c), odt.get(c)
+        if c in numeric:
+            diff = f"(CAST({a} AS FLOAT) - CAST({b} AS FLOAT))"
+            items.append(f"{diff} AS {sql_ident(c + '_diff')}")
+            out_cols.append(f"{c}_diff")
+            out_dtypes[f"{c}_diff"] = "float64"
+            limit = f"{float(p['tolerance'])!r} * ABS(CAST({b} AS FLOAT))" if p["relative"] else repr(float(p["tolerance"]))
+            equal = f"ABS({diff}) <= {limit}"
+        else:
+            equal = _eq(a, b, _is_text(dtypes, c) or _is_text(odt, c))
+        match = f"({both}) AND (({a} IS NULL AND {b} IS NULL) OR ({equal}))"
+        matches.append(match)
+        items.append(f"CAST(CASE WHEN {match} THEN 1 ELSE 0 END AS BIT) AS {sql_ident(c + '_match')}")
+        out_cols.append(f"{c}_match")
+        out_dtypes[f"{c}_match"] = "bool"
+    all_match = " AND ".join([both] + [f"({m})" for m in matches])
+    items.append(f"CAST(CASE WHEN {all_match} THEN 1 ELSE 0 END AS BIT) AS [_match]")
+    out_cols.append("_match")
+    out_dtypes["_match"] = "bool"
+    order = f"CASE WHEN l.{ROW} IS NULL THEN 1 ELSE 0 END, l.{ROW}, r.{ROW}"
+    detail_table = f"#r{step.index}"
+    statements.append(f"DROP TABLE IF EXISTS {detail_table};")
+    statements.append(f"SELECT ROW_NUMBER() OVER (ORDER BY {order}) AS {ROW}, {', '.join(items)}\n"
+                      f"INTO {detail_table}\nFROM {SRC} AS l FULL OUTER JOIN {table} AS r ON {cond};")
+    if p["mode"] == "detail":
+        statements.append(f"SELECT {_cols_sql(out_cols)}\nINTO {DST}\nFROM {detail_table};")
+        return Piece(statements, out_cols, out_dtypes)
+    if p["mode"] == "mismatches":
+        statements.append(f"SELECT {_cols_sql(out_cols)}\nINTO {DST}\nFROM {detail_table}\nWHERE [_match] = 0;")
+        return Piece(statements, out_cols, out_dtypes)
+    keys_table = f"#rk{step.index}"
+    statements.append(f"DROP TABLE IF EXISTS {keys_table};")
+    statements.append(f"SELECT *, CAST(CASE WHEN [_status] <> N'left_only' THEN 1 ELSE 0 END AS BIT) AS [__in_right], "
+                      f"CAST(CASE WHEN [_status] <> N'right_only' THEN 1 ELSE 0 END AS BIT) AS [__in_left]\n"
+                      f"INTO {keys_table}\nFROM {detail_table};")
+    parts = _summary_sql(keys_table, [], RECONCILE_KEY_PLANS, out_dtypes)
+    if compare:
+        both_table = f"(SELECT * FROM {detail_table} WHERE [_status] = N'both') AS b"
+        parts += _summary_sql(both_table, [], value_plans(step), out_dtypes, start_index=len(parts))
+    statements.append(_summary_statement(parts, []))
+    return Piece(statements, list(SUMMARY), {"check": "object", "type": "object", "columns": "object",
+                                             "passed": "bool"})
+
+
+# ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------
 

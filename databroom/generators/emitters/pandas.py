@@ -393,3 +393,109 @@ def _aggregate(step, state):
 def _window(step, state):
     from databroom.core.backends.pandas import groups
     return window_lines(step, state, groups)
+
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+def _summary_plans(plans):
+    keys = ("name", "type", "columns", "flag", "magnitude", "max_failed_pct")
+    return [{k: p.get(k) for k in keys} for p in plans]
+
+
+@emitter.handles("validate")
+def _validate(step, state):
+    from databroom.core.backends.pandas import validation as V
+    if not step.resolved:
+        raise Unsupported("the validation plan was not recorded (re-run the pipeline)")
+    p = step.params
+    plans = step.resolved["plans"]
+    lines = [f"_t = {SRC}.copy()"]
+    for plan in plans:
+        special = plan.get("special")
+        if special is None:
+            printer = _printer(step, state, SRC)
+            code = printer.print(parse_expression(plan["expr"]))
+            _use(state, printer)
+            state.need("db_bool")
+            lines.append(f"_t[{plan['flag']!r}] = db_bool({code})")
+        elif special["kind"] == "unique":
+            _inline(state, V.unique_flag)
+            lines.append(f"_t[{plan['flag']!r}] = unique_flag({SRC}, {special['columns']!r}).to_numpy()")
+        elif special["kind"] == "monotonic":
+            _inline(state, V.monotonic_flag)
+            lines.append(f"_t[{plan['flag']!r}] = monotonic_flag({SRC}, {special['column']!r}, "
+                         f"{special['group_by']!r}, {special['order_by']!r}, {special['strict']!r}, "
+                         f"{special['decreasing']!r}).to_numpy()")
+        else:
+            _inline(state, V.referential_flag)
+            lines.append(f"_t[{plan['flag']!r}] = referential_flag({SRC}, {special['columns']!r}, "
+                         f"datasets[{special['other']!r}], {special['other_columns']!r}).to_numpy()")
+        if plan.get("magnitude_expr"):
+            printer = _printer(step, state, SRC)
+            code = printer.print(parse_expression(plan["magnitude_expr"]))
+            _use(state, printer)
+            lines.append(f"_t[{plan['magnitude']!r}] = {code}")
+    flags = [plan["flag"] for plan in plans]
+    if p["mode"] == "flag":
+        lines.append(f"{DST} = _t")
+    elif p["mode"] == "failures":
+        lines.append(f"{DST} = _t[~_t[{flags!r}].all(axis=1)].reset_index(drop=True)")
+    else:
+        _inline(state, V.summary)
+        lines.append(f"{DST} = summary(_t, {p['group_by']!r}, {_summary_plans(plans)!r})")
+    return lines
+
+
+RECONCILE_KEY_PLANS = [
+    {"name": "keys_in_right", "type": "reconcile_keys", "columns": "_status", "flag": "__in_right",
+     "magnitude": None, "max_failed_pct": 0.0},
+    {"name": "keys_in_left", "type": "reconcile_keys", "columns": "_status", "flag": "__in_left",
+     "magnitude": None, "max_failed_pct": 0.0},
+]
+
+
+def reconcile_keys(step: Step):
+    p = step.params
+    keys = list(p["keys"])
+    right_keys = list(p["right_keys"]) if p["right_keys"] else keys
+    return keys, right_keys
+
+
+def value_plans(step: Step):
+    return [{"name": f"match_{c}", "type": "reconcile_values", "columns": c, "flag": f"{c}_match",
+             "magnitude": f"{c}_diff" if c in step.resolved["numeric"] else None, "max_failed_pct": 0.0}
+            for c in step.resolved["compare"]]
+
+
+@emitter.handles("reconcile")
+def _reconcile(step, state):
+    from databroom.core.backends.pandas import multi
+    from databroom.core.backends.pandas import validation as V
+    if not step.resolved:
+        raise Unsupported("the reconciliation plan was not recorded (re-run the pipeline)")
+    p = step.params
+    keys, right_keys = reconcile_keys(step)
+    compare = step.resolved["compare"]
+    _inline(state, V.reconcile, multi.duplicated_keys)
+    lines = [f"_other = datasets[{p['other']!r}]",
+             f"if duplicated_keys({SRC}, {keys!r}) or duplicated_keys(_other, {right_keys!r}):\n"
+             f"    raise ValueError('reconcile needs unique keys on both sides')",
+             f"_d = reconcile({SRC}, _other, {keys!r}, {right_keys!r}, {compare!r}, {p['tolerance']!r}, "
+             f"{p['relative']!r})"]
+    if p["mode"] == "detail":
+        lines.append(f"{DST} = _d")
+    elif p["mode"] == "mismatches":
+        lines.append(f"{DST} = _d[~_d['_match'].astype(bool)].reset_index(drop=True)")
+    else:
+        _inline(state, V.summary)
+        lines += ["_f = _d.copy()",
+                  "_f['__in_right'] = _f['_status'] != 'left_only'",
+                  "_f['__in_left'] = _f['_status'] != 'right_only'",
+                  f"_parts = [summary(_f, None, {RECONCILE_KEY_PLANS!r})]"]
+        if compare:
+            lines += ["_both = _d[_d['_status'] == 'both'].reset_index(drop=True)",
+                      f"_parts.append(summary(_both, None, {value_plans(step)!r}))"]
+        lines.append(f"{DST} = pd.concat(_parts, ignore_index=True)")
+    return lines
