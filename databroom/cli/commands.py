@@ -545,17 +545,44 @@ def convert_command(
     raise typer.Exit(0)
 
 
+def _print_demo(guides, name, params):
+    """Print the demo input and the result of one example."""
+    import re
+    import pandas as pd
+
+    from databroom.core import engine as eng
+
+    result = guides.run(name, params)
+    before = eng.to_pandas(result.before)
+    with pd.option_context("display.width", 160, "display.max_columns", 30):
+        console.print("  [dim]Entrada[/dim]")
+        console.print(before.to_string(index=False), markup=False)
+        if result.error:
+            console.print(f"  Error: {result.error}", style="red", markup=False)
+            return
+        after = eng.to_pandas(result.result)
+        label = f" (dataset '{result.output}')" if result.output else ""
+        console.print(f"  [dim]Resultado{label}[/dim]")
+        console.print(after.to_string(index=False), markup=False)
+        diff = guides.compare_frames(before, after, reshaped=bool(result.output))
+        for line in diff.summary(before, after):
+            line = re.sub(r" \(en (rojo|verde|amarillo)[^)]*\)", "", line.replace("`", ""))
+            console.print("  - " + line, markup=False)
+
+
 # Additional command to show available operations
 def list_operations(
     operation: Annotated[Optional[str], typer.Argument(help="Show the parameters and an example of one operation")] = None,
     category: Annotated[Optional[str], typer.Option("--category", help="Only one category (e.g. validation)")] = None,
+    demo: Annotated[bool, typer.Option("--demo", help="Run the operation's examples on demo data and show "
+                                                     "the input and the result")] = False,
 ):
     """[bold green]List the available operations grouped by category[/bold green]"""
     import json
 
     from rich.table import Table
 
-    from databroom.core import registry
+    from databroom.core import guides, registry
 
     if operation:
         try:
@@ -563,23 +590,38 @@ def list_operations(
         except ValueError as e:
             console.print(str(e), style="red")
             raise typer.Exit(1)
+        guide = guides.get_guide(spec.name)
         console.print(f"[bold cyan]{spec.name}[/bold cyan]  [dim]{registry.CATEGORIES[spec.category]} - "
                       f"{spec.kind}{' - preset' if spec.is_preset else ''}[/dim]")
-        console.print(spec.summary)
+        if guide:
+            console.print(f"[bold]{guide.title}[/bold]")
+            console.print(f"[bold]Qué hace:[/bold] {guide.what}")
+            console.print(f"[bold]Cuándo usarla:[/bold] {guide.when}")
+            if guide.replacement:
+                console.print(f"[yellow]Obsoleta: usa {guide.replacement}[/yellow]")
+        else:
+            console.print(spec.summary)
         table = Table(show_header=True, header_style="bold magenta")
         for col in ("Parameter", "Kind", "Default", "Description"):
             table.add_column(col)
         for p in spec.params:
             default = "[red]required[/red]" if p.required else repr(p.default)
             kind = p.kind + (f" {list(p.choices)}" if p.choices else "")
-            table.add_row(p.name, kind, default, p.help)
+            table.add_row(p.name, kind, default, guides.param_help(p))
         console.print(table)
-        if spec.example:
-            example = json.dumps(spec.example, ensure_ascii=False)
-            console.print("\n[bold]Example[/bold]")
-            console.print(f"  databroom clean data.csv --step '{spec.name}={example}' -o out.csv", markup=False)
-            args = ", ".join(f"{k}={v!r}" for k, v in spec.example.items())
+        scenarios = [(s.label, s.params) for s in guide.scenarios] if guide else \
+            ([("Example", spec.example)] if spec.example else [])
+        for label, params in scenarios:
+            console.print(f"\n[bold]{label}[/bold]")
+            step = f"{spec.name}={json.dumps(params, ensure_ascii=False)}" if params else spec.name
+            console.print(f"  databroom clean data.csv --step '{step}' -o out.csv", markup=False)
+            args = ", ".join(f"{k}={v!r}" for k, v in params.items())
             console.print(f"  broom.{spec.name}({args})", markup=False)
+            if demo and guide:
+                _print_demo(guides, spec.name, params)
+        if guide and not demo:
+            console.print("\n[dim]Add --demo to run these examples on demo data, or open the GUI's "
+                          "'Aprende' tab to try them interactively.[/dim]")
         return
 
     grouped = registry.by_category()

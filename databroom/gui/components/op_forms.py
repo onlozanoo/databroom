@@ -11,7 +11,7 @@ and expressions also accept plain expression text.
 import json
 from typing import Any, Dict, List, Optional
 
-from databroom.core import registry
+from databroom.core import guides, registry
 
 OMIT = object()
 
@@ -33,9 +33,11 @@ def categories() -> Dict[str, str]:
     return {key: label for key, label in registry.CATEGORIES.items() if key in present}
 
 
-def initial_text(spec: registry.OperationSpec, param: registry.Param) -> str:
-    """Initial content of a text / JSON widget: the example value, else the default."""
-    example = (spec.example or {}).get(param.name, OMIT)
+def initial_text(spec: registry.OperationSpec, param: registry.Param,
+                 values: Optional[Dict[str, Any]] = None) -> str:
+    """Initial content of a text / JSON widget: the given (or example) value, else the default."""
+    values = spec.example if values is None else values
+    example = (values or {}).get(param.name, OMIT)
     value = example if example is not OMIT else (None if param.required else param.default)
     if value is None:
         return ""
@@ -96,44 +98,109 @@ def describe_step(name: str, params: Dict[str, Any]) -> str:
 # Streamlit rendering
 # ---------------------------------------------------------------------------
 
-def _widget(st, spec, param, columns, datasets, key):
-    label = param.name + ("" if param.required else " (opcional)")
-    help_text = param.help or None
+def initial_value(spec: registry.OperationSpec, param: registry.Param, values: Optional[Dict[str, Any]] = None):
+    """Initial value of a non-text widget: the given (or example) value, else the default."""
+    values = spec.example if values is None else values
+    value = (values or {}).get(param.name, OMIT)
+    if value is OMIT:
+        return None if param.required else param.default
+    return value
+
+
+def widget_state(spec: registry.OperationSpec, param: registry.Param, value: Any, columns: List[str],
+                 datasets: List[str], partial: bool = False) -> Any:
+    """
+    The session-state value that makes the widget of ``param`` show ``value``
+    (OMIT when the widget cannot show it, e.g. a column the data does not have).
+    ``partial`` keeps the valid part of column / dataset lists instead.
+    """
+    kind = param.kind
+    if kind in ("column", "dataset"):
+        return value if value in (columns if kind == "column" else datasets) else OMIT
+    if kind in ("columns", "datasets"):
+        pool = columns if kind == "columns" else datasets
+        items = [value] if isinstance(value, str) else list(value or [])
+        valid = [c for c in items if c in pool]
+        return valid if partial or len(valid) == len(items) else OMIT
+    if kind == "bool":
+        return bool(value)
+    if kind == "choice":
+        if value is None:
+            return None if not param.required and param.default is None else OMIT
+        return value if value in param.choices else OMIT
+    if kind in ("int", "float") and (param.required or param.default is not None):
+        if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+            return OMIT
+        return (int if kind == "int" else float)(value)
+    return initial_text(spec, param, {param.name: value})
+
+
+def _options(param, columns, datasets):
     kind = param.kind
     if kind == "column":
-        options = ([""] if not param.required else []) + columns
-        return st.selectbox(label, options, key=key, help=help_text) or None
-    if kind == "columns":
-        default = [c for c in (spec.example or {}).get(param.name, []) or [] if c in columns] \
-            if isinstance((spec.example or {}).get(param.name), list) else []
-        return st.multiselect(label, columns, default=default, key=key, help=help_text)
+        return ([""] if not param.required else []) + columns
+    if kind in ("columns", "datasets"):
+        return columns if kind == "columns" else datasets
     if kind == "dataset":
-        if not datasets:
-            st.caption(f"'{param.name}': registra primero un dataset en el panel de datasets")
-            return None
-        return st.selectbox(label, datasets, key=key, help=help_text)
-    if kind == "datasets":
-        return st.multiselect(label, datasets, key=key, help=help_text)
-    if kind == "bool":
-        default = param.default if isinstance(param.default, bool) else False
-        return st.checkbox(label, value=default, key=key, help=help_text)
+        return datasets
     if kind == "choice":
-        options = list(param.choices)
-        if not param.required and param.default is None:
-            options = [None] + options
-        index = options.index(param.default) if param.default in options else 0
-        return st.selectbox(label, options, index=index, key=key, help=help_text,
+        return ([None] if not param.required and param.default is None else []) + list(param.choices)
+    return None
+
+
+def _prepare_state(st, spec, param, columns, datasets, key, values):
+    """
+    Initialize the widget through the session state (never through a default argument, so the widget
+    keeps its identity across reruns) and drop stored values the current options no longer allow.
+    """
+    options = _options(param, columns, datasets)
+    if key in st.session_state and options is not None:
+        current = st.session_state[key]
+        items = current if isinstance(current, list) else [current]
+        if any(item not in options for item in items):
+            del st.session_state[key]
+    if key not in st.session_state:
+        value = widget_state(spec, param, initial_value(spec, param, values), columns, datasets, partial=True)
+        if value is not OMIT:
+            st.session_state[key] = value
+
+
+def _widget(st, spec, param, columns, datasets, key, values=None):
+    label = param.name + ("" if param.required else " (opcional)")
+    help_text = guides.param_help(param) or None
+    kind = param.kind
+    if kind == "dataset" and not datasets:
+        st.caption(f"'{param.name}': registra primero un dataset en el panel de datasets")
+        return None
+    _prepare_state(st, spec, param, columns, datasets, key, values)
+    options = _options(param, columns, datasets)
+    if kind == "column":
+        return st.selectbox(label, options, key=key, help=help_text) or None
+    if kind in ("columns", "datasets"):
+        return st.multiselect(label, options, key=key, help=help_text)
+    if kind == "dataset":
+        return st.selectbox(label, options, key=key, help=help_text)
+    if kind == "bool":
+        return st.checkbox(label, key=key, help=help_text)
+    if kind == "choice":
+        return st.selectbox(label, options, key=key, help=help_text,
                             format_func=lambda v: "—" if v is None else str(v))
     if kind in ("int", "float") and (param.required or param.default is not None):
-        default = param.default if param.default not in (None, registry.REQUIRED) else 0
         if kind == "int":
-            return int(st.number_input(label, value=int(default), step=1, key=key, help=help_text))
-        return float(st.number_input(label, value=float(default), format="%.6g", key=key, help=help_text))
-    multiline = kind in JSON_KINDS or kind == "condition"
-    text = initial_text(spec, param)
-    if multiline:
-        return st.text_area(label, value=text, key=key, help=(help_text or "") + " (JSON)", height=90)
-    return st.text_input(label, value=text, key=key, help=help_text)
+            return int(st.number_input(label, step=1, key=key, help=help_text))
+        return float(st.number_input(label, format="%.6g", key=key, help=help_text))
+    if kind in JSON_KINDS or kind == "condition":
+        return st.text_area(label, key=key, help=(help_text or "") + " (JSON)", height=90)
+    return st.text_input(label, key=key, help=help_text)
+
+
+def open_guide(category: str, name: str):
+    """Select the operation in the "Aprende" tab (callback: runs before the next rerun)."""
+    import streamlit as st
+
+    st.session_state["guide_category"] = category
+    st.session_state[f"guide_op_{category}"] = name
+    st.session_state["guide_notice"] = name
 
 
 def render_catalog_operations():
@@ -154,7 +221,13 @@ def render_catalog_operations():
         name = st.selectbox("Operación", names, key=f"catalog_op_{category}",
                             format_func=lambda n: n + ("  · preset" if registry.get(n).is_preset else ""))
         spec = registry.get(name)
-        st.caption(spec.summary)
+        guide = guides.get_guide(name)
+        if guide:
+            st.markdown(f"**{guide.title}.** {guide.what}")
+            st.button("🎓 Ver ejemplo interactivo", key=f"catalog_guide_{name}", on_click=open_guide,
+                      args=(spec.category, name), use_container_width=True)
+        else:
+            st.caption(spec.summary)
         columns = [str(c) for c in frame_columns(broom.get_df())]
         datasets = list(broom.datasets)
         raw = {}

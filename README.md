@@ -181,6 +181,14 @@ databroom gui
 # Opens http://localhost:8501 in your browser
 ```
 
+New to an operation? The **🎓 Aprende** tab (also available before loading any file) has an interactive
+example for every operation. You can switch between ready-made scenarios, edit the parameters and see:
+- the input and the result, with new, modified and removed values highlighted;
+- the same step as an API call, pipeline JSON, CLI command, and pandas / polars / R / SQL Server code.
+
+From there, **"Usar esta operación con mis datos"** loads the operation into the sidebar form. In the terminal,
+`databroom list <operation> --demo` explains the operation and runs the same examples.
+
 ### GUI Screenshots
 
 
@@ -256,6 +264,8 @@ generator.export_code('my_cleaning_pipeline.py')
 - **Drag & drop** file upload (CSV, Excel, JSON, Parquet; pickle after an explicit trust confirmation)
 - **Operation catalog** panel with a form for every operation, plus additional named datasets
 - **Validation & Datasets** tab with validation reports
+- **🎓 Aprende** tab: an interactive example of every operation on demo data (scenarios, editable parameters,
+  highlighted changes, equivalent code in every language)
 - **Live preview** of cleaning operations
 - **Interactive parameter tuning** with sliders and inputs
 - **Real-time code generation** with syntax highlighting
@@ -444,6 +454,7 @@ databroom/
 │   ├── expr/            # Safe expression engine (parser, pandas, polars, printers)
 │   ├── backends/        # pandas and polars implementations (mirrors)
 │   ├── engine.py        # Engine selection (pandas / polars)
+│   ├── guides.py        # Explanations and runnable scenarios of every operation
 │   └── file_io.py       # Readers / writers, Parquet bridge, trusted pickle, clipboard
 ├── generators/          # Code generation
 │   ├── base.py          # CodeGenerator (python, pandas, polars, r, sql)
@@ -455,6 +466,7 @@ databroom/
 │   │   ├── file_upload.py    # File upload and processing
 │   │   ├── operations.py     # Data cleaning operations
 │   │   ├── op_forms.py       # Forms generated from the registry (catalog)
+│   │   ├── playground.py     # "Aprende" tab: interactive example of every operation
 │   │   ├── datasets.py       # Additional named datasets
 │   │   ├── controls.py       # Step back, reset, reload controls
 │   │   └── tabs.py          # Data display and export tabs

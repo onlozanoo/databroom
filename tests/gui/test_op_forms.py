@@ -50,3 +50,25 @@ def test_dataset_helpers():
     assert suggest_alias("Clientes 2024.csv") == "Clientes_2024"
     assert suggest_alias("2024.csv") == "ds_2024"
     assert is_pickle("x.PKL") and not is_pickle("x.csv")
+
+
+def test_widget_state_matches_what_each_widget_can_show():
+    from databroom.gui.components.op_forms import initial_value, widget_state
+
+    cols, ds = ["a", "b"], ["clients"]
+    join = registry.get("join")
+    assert widget_state(join, join.param("other"), "clients", cols, ds) == "clients"
+    assert widget_state(join, join.param("other"), "nope", cols, ds) is OMIT
+    assert widget_state(join, join.param("on"), ["a", "x"], cols, ds) is OMIT
+    assert widget_state(join, join.param("on"), ["a", "x"], cols, ds, partial=True) == ["a"]
+    assert widget_state(join, join.param("how"), "inner", cols, ds) == "inner"
+    assert widget_state(join, join.param("max_rows"), 10, cols, ds) == 10
+    derive = registry.get("derive")
+    assert widget_state(derive, derive.param("expressions"), {"x": "a + 1"}, cols, ds) == '{"x": "a + 1"}'
+    missing = registry.get("handle_missing")
+    assert widget_state(missing, missing.param("strategy"), None, cols, ds) is OMIT   # required choice
+    assert widget_state(missing, missing.param("add_indicator"), True, cols, ds) is True
+    # initial values: the given scenario, else the registry example, else the default
+    assert initial_value(missing, missing.param("strategy"), {"strategy": "mean"}) == "mean"
+    assert initial_value(missing, missing.param("add_indicator"), {}) is False
+    assert initial_value(missing, missing.param("strategy")) == "median"

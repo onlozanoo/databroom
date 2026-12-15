@@ -93,8 +93,8 @@ def _format_operation_summary(operation) -> str:
 
 def render_data_tabs():
     """Render all data display tabs."""
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(["📊 Current Data", "📝 History & Pipeline", "🔍 Data Info",
-                                            "💾 Export Code", "✅ Validation & Datasets"])
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(["📊 Current Data", "📝 History & Pipeline", "🔍 Data Info",
+                                                  "💾 Export Code", "✅ Validation & Datasets", "🎓 Aprende"])
     
     # Track tab interactions
     if st.session_state.get('current_tab') != tab1:
@@ -114,6 +114,10 @@ def render_data_tabs():
 
     with tab5:
         _render_results_tab()
+
+    with tab6:
+        from databroom.gui.components.playground import render_playground
+        render_playground()
 
 def _render_current_data_tab():
     """Render the current DataFrame display tab."""

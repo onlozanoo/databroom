@@ -70,6 +70,18 @@ def main():
 
 def _render_welcome_screen():
     """Render the welcome screen when no data is loaded."""
+    from databroom.gui.components.playground import render_playground
+
+    welcome, learn = st.tabs(["👋 Inicio", "🎓 Aprende"])
+    with learn:
+        render_playground()
+    with welcome:
+        _render_welcome_text()
+
+
+def _render_welcome_text():
+    st.info("🎓 ¿Primera vez? En la pestaña **Aprende** puedes probar cada operación con datos de ejemplo, "
+            "sin cargar ningún archivo.")
     st.markdown("""
     ## Welcome to Databroom! 🧹
     

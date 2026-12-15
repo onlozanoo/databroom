@@ -80,6 +80,28 @@ Broom, R y SQL usan el código de esas operaciones.
      código aproximado.
    - El emisor Broom no necesita cambios.
 
+### Guía interactiva
+
+Toda operación necesita una guía en `databroom/core/guides.py`: título, *qué hace*, *cuándo usarla* y uno o
+más escenarios que se ejecuten sobre una de las tablas de ejemplo (`DATA`). La pestaña **🎓 Aprende** de la
+GUI y `databroom list <operación> --demo` la muestran.
+
+```python
+Guide("pad_codes", "Rellenar códigos con ceros",
+      "Rellena los códigos con ceros a la izquierda hasta un ancho fijo.",
+      "Para homologar códigos numéricos guardados como texto.",
+      "prestamos", [S("Ancho 8", {"columns": ["client_id"], "width": 8})], ["loan_id", "client_id"]),
+```
+
+- Usa `fails=True` en un escenario que muestre a propósito un error de validación.
+- Usa `datasets=[...]` si la operación lee otro dataset de ejemplo (`clients`, `loans_q2`, `system_b`).
+- Si un parámetro no tiene `help` en el registro, añade su explicación a `COMMON_PARAM_HELP`.
+
+`tests/core/test_guides.py` comprueba tres cosas:
+- que toda operación tenga su guía;
+- que todo parámetro esté explicado;
+- que cada escenario funcione igual en pandas y polars.
+
 ## 2. Pruebas
 
 Añade casos al arnés de equivalencia (`tests/codegen_support.py`) en el archivo de tests de la familia,
