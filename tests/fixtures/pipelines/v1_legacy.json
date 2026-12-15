@@ -1,0 +1,27 @@
+[
+  {
+    "function": "remove_empty_cols",
+    "args": [],
+    "kwargs": {"threshold": 0.9}
+  },
+  {
+    "function": "clean_columns",
+    "args": [],
+    "kwargs": {"remove_empty": false, "empty_threshold": 0.9, "snake_case": true, "remove_accents": true}
+  },
+  {
+    "function": "drop_columns",
+    "args": [],
+    "kwargs": {"columns": "messy_strings"}
+  },
+  {
+    "function": "rename_column",
+    "args": [],
+    "kwargs": {"old": "column_name", "new": "value"}
+  },
+  {
+    "function": "remove_n_rows",
+    "args": [],
+    "kwargs": {"n": 1, "last": true}
+  }
+]

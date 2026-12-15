@@ -1,0 +1,9 @@
+# databroom/core/ops/__init__.py
+"""
+Catalog operations, grouped by family.
+
+Importing this package registers every operation in
+:mod:`databroom.core.registry`. Each module defines generic, parametrizable
+operations (and presets built on them); the pandas / polars implementations
+live in :mod:`databroom.core.backends`.
+"""

@@ -266,6 +266,16 @@ def dtype_summary(df) -> Dict[str, int]:
     return summary
 
 
+def replace_columns(df, sub):
+    """Return df with the columns of ``sub`` (same number of rows) replacing its own."""
+    if is_polars(df):
+        return df.with_columns(sub.get_columns())
+    result = df.copy()
+    for col in sub.columns:
+        result[col] = sub[col].to_numpy()
+    return result
+
+
 def head(df, n: int = 5):
     return df.head(n)
 

@@ -4,8 +4,11 @@ import warnings
 from pathlib import Path
 from typing import Optional
 
+import inspect
+
 from databroom.core import engine as eng
 from databroom.core import file_io
+from databroom.core import registry
 from databroom.core.debug_logger import debug_log
 from databroom.core.file_io import DatabroomFallbackWarning, LoadReport
 from databroom.core.pipeline import CleaningPipeline
@@ -180,9 +183,55 @@ class Broom:
         """ Load data into a Broom instance."""
         return self.pipeline.load_pipeline(path)
     
-    def run_pipeline(self, loaded_history: bool = False, path: str = "pipeline.json"):
-        """ Execute the saved pipeline on the current DataFrame."""
-        return self.pipeline.run_pipeline(loaded_history, path)
+    def load_pipeline_document(self, path: str):
+        """Load a pipeline file as a full v2 document (steps + dataset sources)."""
+        return self.pipeline.load_pipeline_document(path)
+
+    def run_pipeline(self, loaded_history=False, path: str = "pipeline.json"):
+        """Re-run a saved pipeline (file path, steps list or v2 document) from the original data."""
+        self.pipeline.run_pipeline(path=path, loaded_history=loaded_history)
+        return self
+
+    # ------------------------------------------------------------------
+    # Generic operation access and named datasets
+    # ------------------------------------------------------------------
+
+    def apply(self, operation: str, *args, **params):
+        """Run any registered operation by name: broom.apply("filter_rows", where="age >= 18")."""
+        debug_log(f"Broom.apply {operation} args={args} params={params}", "BROOM")
+        self.pipeline.execute_operation(operation, *args, **params)
+        return self
+
+    def add_dataset(self, alias: str, source, **read_options):
+        """
+        Register a named dataset for multi-table operations (join, concat,
+        reconcile, referential checks). ``source`` is a DataFrame, a Broom or a
+        file path (the path is saved with the pipeline so it can be reloaded).
+        """
+        if isinstance(source, Broom):
+            source = source.get_df()
+        self.pipeline.add_dataset(alias, source, **read_options)
+        return self
+
+    @property
+    def datasets(self):
+        """Named datasets: {alias: DataFrame} (sources and results stored with output=...)."""
+        return dict(self.pipeline.datasets.items())
+
+    def get_dataset(self, alias: str):
+        """Return a named dataset (e.g. a validation report stored with output=...)."""
+        return self.pipeline.datasets.get(alias)
+
+    @property
+    def validation_results(self):
+        """Datasets produced by validation operations ({alias: DataFrame})."""
+        results = {}
+        for record in self.pipeline.history_list:
+            output = record.get("output")
+            if output and registry.get(record["function"]).kind == registry.VALIDATION:
+                if output["name"] in self.pipeline.datasets:
+                    results[output["name"]] = self.pipeline.datasets.get(output["name"])
+        return results
     
     def remove_empty_cols(self, threshold: float = 0.9):
         """Remove empty columns based on a threshold of non-null values."""
@@ -296,3 +345,31 @@ class Broom:
         self.pipeline.execute_operation('clean_all')
         debug_log("clean_all operation completed", "BROOM")
         return self
+
+
+# ---------------------------------------------------------------------------
+# Methods generated from the operation registry
+# ---------------------------------------------------------------------------
+# Every registered operation without a hand-written method gets one with the
+# real signature and docstring, e.g. ``broom.filter_rows(where="age >= 18")``.
+
+def _make_method(spec):
+    def method(self, *args, **kwargs):
+        return self.apply(spec.name, *args, **kwargs)
+
+    params = [inspect.Parameter("self", inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+    params += list(inspect.signature(spec.func).parameters.values())[1:]
+    method.__name__ = spec.name
+    method.__qualname__ = f"Broom.{spec.name}"
+    method.__doc__ = spec.func.__doc__ or spec.summary
+    method.__signature__ = inspect.Signature(params)
+    return method
+
+
+def _install_operation_methods():
+    for spec in registry.all_operations():
+        if not hasattr(Broom, spec.name):
+            setattr(Broom, spec.name, _make_method(spec))
+
+
+_install_operation_methods()

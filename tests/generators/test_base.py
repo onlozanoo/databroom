@@ -58,7 +58,7 @@ class TestCodeGeneratorHistoryLoading:
         # Check that history is properly parsed
         for func_name, params in result:
             assert isinstance(func_name, str)
-            assert isinstance(params, str)
+            assert isinstance(params, dict)
 
     def test_load_history_extracts_function_names(self, mock_history):
         """Test that function names are properly extracted."""
@@ -86,8 +86,7 @@ class TestCodeGeneratorHistoryLoading:
         # Check first item which has threshold parameter
         func_name, params = result[0]
         assert func_name == 'remove_empty_cols'
-        assert 'threshold' in params
-        assert '0.9' in params
+        assert params['threshold'] == 0.9
 
     def test_load_empty_history(self):
         """Test loading empty history."""
@@ -106,15 +105,15 @@ class TestCodeGenerationPython:
         """Test generating Python code for single operation."""
         # Arrange
         generator = CodeGenerator('python')
-        history = ["remove_empty_cols called with Parameters: {'threshold': 0.9}. Operation completed successfully."]
+        history = [{"function": "remove_empty_cols", "args": [], "kwargs": {"threshold": 0.5}}]
         generator.load_history(history)
-        
+
         # Act
         code = generator.generate_code()
-        
+
         # Assert
-        assert 'janitor_instance = janitor_instance.remove_empty_cols(threshold=0.9)' in code
-        assert code.strip().endswith('.remove_empty_cols(threshold=0.9)')
+        assert 'df = df.remove_empty_cols(threshold=0.5)' in code
+        assert code.strip().endswith('.remove_empty_cols(threshold=0.5)')
 
     def test_generate_python_code_multiple_operations(self, mock_history):
         """Test generating Python code for multiple operations."""
@@ -126,39 +125,44 @@ class TestCodeGenerationPython:
         code = generator.generate_code()
         
         # Assert
-        assert 'janitor_instance = janitor_instance.remove_empty_cols(threshold=0.9)' in code
+        # threshold=0.9 is the default value, so it is omitted
+        assert 'df = df.remove_empty_cols()' in code
         assert '.standardize_column_names()' in code
         assert '.normalize_column_names()' in code
         # Check chaining
         lines = code.strip().split('\n')
-        assert len([line for line in lines if 'janitor_instance' in line]) == 1
+        assert len([line for line in lines if 'df = df' in line]) == 1
 
     def test_generate_python_code_with_no_parameters(self):
         """Test generating code for operations without parameters."""
         # Arrange
         generator = CodeGenerator('python')
-        history = ["standardize_column_names called with Parameters: {}. Operation completed successfully."]
+        history = [{"function": "standardize_column_names", "args": [], "kwargs": {}}]
         generator.load_history(history)
-        
+
         # Act
         code = generator.generate_code()
-        
+
         # Assert
-        assert 'janitor_instance = janitor_instance.standardize_column_names()' in code
+        assert 'df = df.standardize_column_names()' in code
 
     def test_generate_code_with_complex_parameters(self):
         """Test generating code with complex parameter values."""
         # Arrange
         generator = CodeGenerator('python')
-        history = ["some_operation called with Parameters: {'threshold': 0.5, 'method': 'zscore', 'columns': ['col1', 'col2']}. Operation completed successfully."]
+        history = [
+            {"function": "remove_empty_cols", "args": [], "kwargs": {"threshold": 0.5}},
+            {"function": "rename_column", "args": [], "kwargs": {"old": "a", "new": "zscore"}},
+            {"function": "keep_columns", "args": [], "kwargs": {"columns": ["col1", "col2"]}},
+        ]
         generator.load_history(history)
-        
+
         # Act
         code = generator.generate_code()
-        
+
         # Assert
         assert 'threshold=0.5' in code
-        assert "method='zscore'" in code
+        assert "new='zscore'" in code
         assert "columns=['col1', 'col2']" in code
 
 class TestCodeGenerationErrors:
@@ -199,9 +203,8 @@ class TestCodeExport:
             assert os.path.exists(temp_path)
             with open(temp_path, 'r') as f:
                 content = f.read()
-            assert 'import pandas as pd' in content
-            assert 'from databroom.core.broom import Broom' in content
-            assert 'remove_empty_cols(threshold=0.9)' in content
+            assert 'from databroom import Broom' in content
+            assert 'remove_empty_cols()' in content
             
         finally:
             # Cleanup

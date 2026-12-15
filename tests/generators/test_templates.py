@@ -79,8 +79,7 @@ class TestPythonTemplate:
         
         # Assert
         assert len(result) > 0
-        assert "import pandas as pd" in result
-        assert "from databroom.core.broom import Broom" in result
+        assert "from databroom import Broom" in result
 
     def test_python_template_includes_required_imports(self, jinja_env):
         """Test that Python template includes all required imports."""
@@ -96,8 +95,7 @@ class TestPythonTemplate:
         result = template.render(context)
         
         # Assert
-        assert "import pandas as pd" in result
-        assert "from databroom.core.broom import Broom" in result
+        assert "from databroom import Broom" in result
         assert "pip install databroom" in result
 
     def test_python_template_includes_dynamic_content(self, jinja_env):
@@ -183,7 +181,7 @@ class TestMacrosTemplate:
         
         # Assert
         assert "macro header" in template_source
-        assert "Janitor Bot" in template_source
+        assert "Databroom - Automated Data Cleaning" in template_source
 
     @pytest.mark.skip(reason="Template source access necesita verificación de método")
     def test_macros_template_has_footer_macro(self, jinja_env):
@@ -208,7 +206,7 @@ class TestMacrosTemplate:
         
         # Assert
         assert "2024-01-01 12:00:00" in result
-        assert "Janitor Bot" in result
+        assert "Databroom - Automated Data Cleaning" in result
 
     def test_footer_macro_renders(self, jinja_env):
         """Test that footer macro renders correctly."""
@@ -223,7 +221,7 @@ class TestMacrosTemplate:
         result = template.render()
         
         # Assert
-        assert "End of Janitor Bot" in result
+        assert "End of Databroom script" in result
 
 class TestRTemplate:
     @pytest.fixture
@@ -301,8 +299,8 @@ class TestTemplateIntegration:
         result = template.render(context)
         
         # Assert
-        assert "Janitor Bot" in result  # From header macro
-        assert "End of Janitor Bot" in result  # From footer macro
+        assert "Databroom - Automated Data Cleaning" in result  # From header macro
+        assert "End of Databroom script" in result  # From footer macro
 
     def test_templates_produce_valid_syntax(self, jinja_env):
         """Test that templates produce syntactically valid code."""

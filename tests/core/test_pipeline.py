@@ -46,7 +46,7 @@ class TestCleaningPipelineOperations:
         # Assert
         assert result.shape[1] < original_cols  # Columns removed
         assert len(pipeline.history_list) == 1
-        assert 'remove_empty_cols' in pipeline.history_list[0]
+        assert pipeline.history_list[0]['function'] == 'remove_empty_cols'
 
     @pytest.mark.skip(reason="History format específico en desarrollo")
     def test_execute_operation_with_parameters(self, sample_dirty_data):
@@ -129,9 +129,9 @@ class TestCleaningPipelineHistory:
         # Assert
         history = pipeline.get_history()
         assert len(history) == 3
-        assert any('remove_empty_cols' in h for h in history)
-        assert any('standardize_column_names' in h for h in history)
-        assert any('normalize_column_names' in h for h in history)
+        assert any(h['function'] == 'remove_empty_cols' for h in history)
+        assert any(h['function'] == 'standardize_column_names' for h in history)
+        assert any(h['function'] == 'normalize_column_names' for h in history)
 
 class TestCleaningPipelineDataAccess:
     def test_get_current_dataframe(self, sample_clean_data):

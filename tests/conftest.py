@@ -57,9 +57,9 @@ def test_data_dir():
 def mock_history():
     """Mock history data for code generation tests."""
     return [
-        "remove_empty_cols called with Parameters: {'threshold': 0.9}. Operation completed successfully.",
-        "standardize_column_names called with Parameters: {}. Operation completed successfully.",
-        "normalize_column_names called with Parameters: {}. Operation completed successfully."
+        {"function": "remove_empty_cols", "args": [], "kwargs": {"threshold": 0.9}},
+        {"function": "standardize_column_names", "args": [], "kwargs": {}},
+        {"function": "normalize_column_names", "args": [], "kwargs": {}},
     ]
 
 @pytest.fixture
