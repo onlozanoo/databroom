@@ -265,3 +265,21 @@ def prelude(state: EmitState) -> str:
 
 def context(state: EmitState) -> Dict[str, Any]:
     return {"prelude": prelude(state)}
+
+
+# ---------------------------------------------------------------------------
+# Integration
+# ---------------------------------------------------------------------------
+
+@emitter.handles("join")
+def _join(step, state):
+    from databroom.core.backends.polars import multi
+    from databroom.generators.emitters.pandas import join_lines
+    return join_lines(step, state, multi)
+
+
+@emitter.handles("concat")
+def _concat(step, state):
+    from databroom.core.backends.polars import multi
+    from databroom.generators.emitters.pandas import concat_lines
+    return concat_lines(step, state, multi)

@@ -281,3 +281,62 @@ def prelude(state: EmitState) -> str:
 
 def context(state: EmitState) -> Dict[str, Any]:
     return {"prelude": prelude(state)}
+
+
+# ---------------------------------------------------------------------------
+# Integration (shared by the pandas and polars emitters)
+# ---------------------------------------------------------------------------
+
+def join_lines(step: Step, state: EmitState, module) -> List[str]:
+    """Guards (cardinality, size) + call of the backend join, as in the engine."""
+    from databroom.core.ops.integration import output_plan
+    p = step.params
+    if not step.resolved:
+        raise Unsupported("the other dataset's schema was not recorded (re-run the pipeline)")
+    how = p["how"]
+    if how == "cross":
+        left_keys, right_keys = [], []
+    elif p["on"]:
+        left_keys, right_keys = list(p["on"]), list(p["on"])
+    else:
+        left_keys, right_keys = list(p["left_on"]), list(p["right_on"])
+    mapping, coalesce = output_plan(step.schema_before(), step.resolved["other"]["columns"], right_keys,
+                                    p["on"], how, p["suffix"], p["indicator"])
+    _inline(state, module.join, module.duplicated_keys, module.estimate_rows)
+    lines = [f"_other = datasets[{p['other']!r}]"]
+    if p["validate"] in ("1:1", "1:m") and left_keys:
+        lines.append(f"if duplicated_keys({SRC}, {left_keys!r}):\n"
+                     f"    raise ValueError(\"Join validation '{p['validate']}' failed: the current data has duplicated keys\")")
+    if p["validate"] in ("1:1", "m:1") and right_keys:
+        lines.append(f"if duplicated_keys(_other, {right_keys!r}):\n"
+                     f"    raise ValueError(\"Join validation '{p['validate']}' failed: the other dataset has duplicated keys\")")
+    if p["max_rows"] is not None:
+        lines.append(f"if estimate_rows({SRC}, _other, {left_keys!r}, {right_keys!r}, {how!r}) > {p['max_rows']!r}:\n"
+                     f"    raise ValueError('The join would produce more than max_rows={p['max_rows']} rows')")
+    lines.append(f"{DST} = join({SRC}, _other, {left_keys!r}, {right_keys!r}, {how!r}, {mapping!r}, "
+                 f"{coalesce!r}, {p['indicator']!r})")
+    return lines
+
+
+def concat_lines(step: Step, state: EmitState, module) -> List[str]:
+    p = step.params
+    if not step.resolved:
+        raise Unsupported("the datasets' schema was not recorded (re-run the pipeline)")
+    columns, casts = step.resolved["plan"]
+    _inline(state, module.concat)
+    frames = "[" + ", ".join([SRC] + [f"datasets[{a!r}]" for a in p["others"]]) + "]"
+    labels = ["main"] + list(p["others"])
+    return [f"{DST} = concat({frames}, {labels!r}, {p['how']!r}, {list(columns)!r}, "
+            f"{p['source_column']!r}, {dict(casts)!r})"]
+
+
+@emitter.handles("join")
+def _join(step, state):
+    from databroom.core.backends.pandas import multi
+    return join_lines(step, state, multi)
+
+
+@emitter.handles("concat")
+def _concat(step, state):
+    from databroom.core.backends.pandas import multi
+    return concat_lines(step, state, multi)

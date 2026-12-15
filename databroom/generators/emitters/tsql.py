@@ -604,6 +604,153 @@ def _one_hot(step, state):
 
 
 # ---------------------------------------------------------------------------
+# Integration
+# ---------------------------------------------------------------------------
+
+def _dataset_table(alias: str) -> str:
+    return f"#ds_{alias}"
+
+
+def _key_cond(lk, rk, ldt, rdt) -> str:
+    parts = []
+    for a, b in zip(lk, rk):
+        text = _is_text(ldt, a) or _is_text(rdt, b)
+        parts.append(_eq(f"l.{sql_ident(a)}", f"r.{sql_ident(b)}", text))
+    return " AND ".join(parts)
+
+
+def _group_keys(keys, dtypes, alias):
+    return ", ".join(i for k in keys for i in _key(k, dtypes, alias))
+
+
+@handles("join")
+def _join(step, state):
+    from databroom.core.ops.integration import output_plan
+    columns, dtypes = _schema(step, state)
+    p = step.params
+    if not step.resolved:
+        raise Unsupported("the other dataset's schema was not recorded (re-run the pipeline)")
+    other = step.resolved["other"]
+    odt = dict(zip(other["columns"], other["dtypes"]))
+    how = p["how"]
+    if how == "cross":
+        lk, rk = [], []
+    elif p["on"]:
+        lk, rk = list(p["on"]), list(p["on"])
+    else:
+        lk, rk = list(p["left_on"]), list(p["right_on"])
+    mapping, coalesce = output_plan(columns, other["columns"], rk, p["on"], how, p["suffix"], p["indicator"])
+    table = _dataset_table(p["other"])
+    cond = _key_cond(lk, rk, dtypes, odt) if lk else "1 = 1"
+    statements = []
+    var = f"@db_rows_{step.index}"
+    for side, keys, src_table, dts, label in (("left", lk, SRC, dtypes, "the current data"),
+                                              ("right", rk, table, odt, "the other dataset")):
+        needed = ("1:1", "1:m") if side == "left" else ("1:1", "m:1")
+        if p["validate"] in needed and keys:
+            notnull = " AND ".join(f"{sql_ident(k)} IS NOT NULL" for k in keys)
+            statements.append(
+                f"IF EXISTS (SELECT 1 FROM {src_table} WHERE {notnull} GROUP BY {_group_keys(keys, dts, '')} "
+                f"HAVING COUNT(*) > 1)\n    " + _throw(f"join validation {p['validate']} failed: {label} has duplicated keys"))
+    if p["max_rows"] is not None:
+        if how == "cross":
+            size = f"(SELECT COUNT_BIG(*) FROM {SRC}) * (SELECT COUNT_BIG(*) FROM {table})"
+        elif how in ("semi", "anti"):
+            size = f"(SELECT COUNT_BIG(*) FROM {SRC})"
+        else:
+            matched = f"(SELECT COUNT_BIG(*) FROM {SRC} AS l JOIN {table} AS r ON {cond})"
+            left_only = (f"(SELECT COUNT_BIG(*) FROM {SRC} AS l WHERE NOT EXISTS "
+                         f"(SELECT 1 FROM {table} AS r WHERE {cond}))")
+            right_only = (f"(SELECT COUNT_BIG(*) FROM {table} AS r WHERE NOT EXISTS "
+                          f"(SELECT 1 FROM {SRC} AS l WHERE {cond}))")
+            size = matched + (f" + {left_only}" if how in ("left", "outer") else "") + \
+                (f" + {right_only}" if how in ("right", "outer") else "")
+        statements.append(f"DECLARE {var} BIGINT = {size};\nIF {var} > {int(p['max_rows'])}\n    "
+                          + _throw(f"the join would produce more than max_rows={p['max_rows']} rows"))
+
+    if how in ("semi", "anti"):
+        exists = "EXISTS" if how == "semi" else "NOT EXISTS"
+        sql = (f"SELECT {_cols_sql(columns, 'l.')}\nINTO {DST}\nFROM {SRC} AS l\n"
+               f"WHERE {exists} (SELECT 1 FROM {table} AS r WHERE {cond});")
+        return Piece(statements + [sql], columns, dtypes)
+
+    items = []
+    for c in columns:
+        if coalesce and c in lk:
+            r = rk[lk.index(c)]
+            items.append(f"COALESCE(l.{sql_ident(c)}, r.{sql_ident(r)}) AS {sql_ident(c)}")
+        else:
+            items.append(f"l.{sql_ident(c)}")
+    for c, name in mapping.items():
+        items.append(f"r.{sql_ident(c)} AS {sql_ident(name)}")
+    new_dtypes = dict(dtypes)
+    new_dtypes.update({name: odt.get(c) for c, name in mapping.items()})
+    new_cols = columns + list(mapping.values())
+    if p["indicator"]:
+        items.append(f"CASE WHEN l.{ROW} IS NULL THEN N'right_only' WHEN r.{ROW} IS NULL THEN N'left_only' "
+                     f"ELSE N'both' END AS {sql_ident(p['indicator'])}")
+        new_cols.append(p["indicator"])
+        new_dtypes[p["indicator"]] = "object"
+    if how == "right":
+        order = f"r.{ROW}, l.{ROW}"
+    else:
+        order = f"CASE WHEN l.{ROW} IS NULL THEN 1 ELSE 0 END, l.{ROW}, r.{ROW}"
+    join_sql = {"inner": "INNER JOIN", "left": "LEFT JOIN", "right": "RIGHT JOIN", "outer": "FULL OUTER JOIN",
+                "cross": "CROSS JOIN"}[how]
+    on = "" if how == "cross" else f" ON {cond}"
+    sql = (f"SELECT ROW_NUMBER() OVER (ORDER BY {order}) AS {ROW}, {', '.join(items)}\nINTO {DST}\n"
+           f"FROM {SRC} AS l {join_sql} {table} AS r{on};")
+    return Piece(statements + [sql], new_cols, new_dtypes)
+
+
+@handles("concat")
+def _concat(step, state):
+    columns, dtypes = _schema(step, state)
+    p = step.params
+    if not step.resolved:
+        raise Unsupported("the datasets' schema was not recorded (re-run the pipeline)")
+    schemas = step.resolved["others"]
+    if p["how"] == "horizontal":
+        sources = [("m", SRC, columns)] + [(f"o{i}", _dataset_table(a), s["columns"])
+                                          for i, (a, s) in enumerate(zip(p["others"], schemas))]
+        froms = []
+        for i, (alias, table, _) in enumerate(sources):
+            sub = f"(SELECT *, ROW_NUMBER() OVER (ORDER BY {ROW}) AS [_db_rn] FROM {table}) AS {alias}"
+            froms.append(sub if i == 0 else f"JOIN {sub} ON {alias}.[_db_rn] = m.[_db_rn]")
+        items = [f"m.{ROW}"] + [f"{alias}.{sql_ident(c)}" for alias, _, cols in sources for c in cols]
+        new_cols = [c for _, _, cols in sources for c in cols]
+        new_dtypes = dict(dtypes)
+        for s in schemas:
+            new_dtypes.update(dict(zip(s["columns"], s["dtypes"])))
+        sql = f"SELECT {', '.join(items)}\nINTO {DST}\nFROM {' '.join(froms)};"
+        return Piece([sql], new_cols, new_dtypes)
+    plan_columns, casts = step.resolved["plan"]
+    parts = []
+    tables = [(SRC, columns, "main")] + [(_dataset_table(a), s["columns"], a) for a, s in zip(p["others"], schemas)]
+    for i, (table, cols, label) in enumerate(tables):
+        items = [f"{i} AS [_db_src]", ROW]
+        for c in plan_columns:
+            ref = sql_ident(c) if c in cols else "NULL"
+            if casts.get(c) == "float" and c in cols:
+                ref = f"CAST({ref} AS FLOAT)"
+            items.append(f"{ref} AS {sql_ident(c)}")
+        if p["source_column"]:
+            items.append(f"{sql_string(label)} AS {sql_ident(p['source_column'])}")
+        parts.append(f"SELECT {', '.join(items)} FROM {table}")
+    new_cols = list(plan_columns) + ([p["source_column"]] if p["source_column"] else [])
+    select = ", ".join(sql_ident(c) for c in new_cols)
+    sql = (f"SELECT ROW_NUMBER() OVER (ORDER BY [_db_src], {ROW}) AS {ROW}, {select}\nINTO {DST}\nFROM (\n"
+           + "\n  UNION ALL\n".join("  " + part for part in parts) + "\n) AS u;")
+    new_dtypes = dict(dtypes)
+    for s in schemas:
+        for c, t in zip(s["columns"], s["dtypes"]):
+            new_dtypes.setdefault(c, t)
+    if p["source_column"]:
+        new_dtypes[p["source_column"]] = "object"
+    return Piece([sql], new_cols, new_dtypes)
+
+
+# ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------
 

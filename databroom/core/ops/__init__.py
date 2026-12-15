@@ -15,3 +15,5 @@ from databroom.core.ops import (  # noqa: E402,F401
     structure,
     transformation,
 )
+
+from databroom.core.ops import integration  # noqa: E402,F401

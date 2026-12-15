@@ -28,7 +28,7 @@ import pyarrow as pa
 from databroom.core import engine as eng
 from databroom.core.debug_logger import debug_log
 
-SUPPORTED_FILE_TYPES = ("csv", "excel", "json", "parquet")
+SUPPORTED_FILE_TYPES = ("csv", "excel", "json", "parquet", "pickle")
 EXTENSION_TO_TYPE = {
     ".csv": "csv",
     ".tsv": "csv",
@@ -40,6 +40,8 @@ EXTENSION_TO_TYPE = {
     ".jsonl": "json",
     ".parquet": "parquet",
     ".pq": "parquet",
+    ".pkl": "pickle",
+    ".pickle": "pickle",
 }
 PARQUET_COMPRESSIONS = ("zstd", "snappy", "gzip", "lz4", "brotli", "none")
 
@@ -49,6 +51,30 @@ _temp_files: List[Path] = []
 
 class DatabroomFallbackWarning(UserWarning):
     """Emitted when polars could not read a file and the Parquet bridge was used."""
+
+
+class UntrustedPickleError(ValueError):
+    """A pickle file was read without trust_pickle=True."""
+
+
+PICKLE_WARNING = (
+    "Pickle files can execute arbitrary code when they are loaded. Only open pickle files "
+    "that you created yourself or that come from a source you trust."
+)
+
+
+def _read_pickle(source: Any, trust_pickle: bool):
+    """Read a pickled pandas / polars DataFrame (only with explicit trust)."""
+    if trust_pickle is not True:
+        raise UntrustedPickleError(
+            f"{PICKLE_WARNING} Pass trust_pickle=True (CLI: --trust-pickle) to read "
+            f"'{source_name(source) or 'the file'}'."
+        )
+    _rewind(source)
+    obj = pd.read_pickle(source)
+    if not eng.is_dataframe(obj):
+        raise ValueError(f"The pickle file does not contain a DataFrame (found {type(obj).__name__})")
+    return obj
 
 
 @dataclass
@@ -377,6 +403,7 @@ def read_file(
     file_type = file_type or detect_file_type(source)
     if file_type not in SUPPORTED_FILE_TYPES:
         raise ValueError(f"Unsupported file type: {file_type}")
+    trust_pickle = kwargs.pop("trust_pickle", False)
 
     selected, reason, size_bytes = eng.select_engine(source, engine, threshold_mb)
     report = LoadReport(
@@ -386,6 +413,11 @@ def read_file(
         size_bytes=size_bytes,
         source_name=source_name(source),
     )
+
+    if file_type == "pickle":
+        df = eng.convert(_read_pickle(source, trust_pickle), selected)
+        debug_log(f"Loaded pickle - shape {df.shape}", "IO")
+        return df, report
 
     if selected == eng.PANDAS:
         df = _read_pandas(source, file_type, **kwargs)
@@ -417,6 +449,17 @@ def read_file(
     report.temp_parquet_path = str(temp_path)
     debug_log(f"Parquet bridge used - temp file {temp_path}, shape {df.shape}", "IO")
     return df, report
+
+
+def to_clipboard(df: Any, excel: bool = True) -> None:
+    """Copy a DataFrame to the system clipboard (tab separated, ready to paste in Excel)."""
+    try:
+        if eng.is_polars(df):
+            df.write_clipboard(separator="\t" if excel else ",")
+        else:
+            df.to_clipboard(index=False, excel=excel)
+    except Exception as exc:  # pyperclip / platform errors
+        raise ValueError(f"The clipboard is not available on this system: {exc}") from exc
 
 
 def write_file(df: Any, path: str, compression: Optional[str] = "zstd") -> str:

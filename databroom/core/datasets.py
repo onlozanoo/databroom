@@ -59,9 +59,11 @@ class DatasetRegistry:
             full_path = os.path.join(base_dir, path)
         if not os.path.exists(full_path):
             raise OperationError(f"Dataset '{alias}': file not found: {full_path}")
-        df, report = file_io.read_file(full_path, file_type=file_type, engine=engine, **read_options)
-        source = {"path": path, "file_type": report.file_type if hasattr(report, "file_type") else file_type,
-                  "read_options": read_options}
+        trust_pickle = read_options.pop("trust_pickle", False)
+        df, report = file_io.read_file(full_path, file_type=file_type, engine=engine,
+                                       trust_pickle=trust_pickle, **read_options)
+        # trust_pickle is never saved: a pipeline file cannot grant it
+        source = {"path": path, "file_type": report.file_type, "read_options": dict(read_options)}
         return self.add(alias, df, source=source)
 
     def register_anonymous(self, df) -> str:

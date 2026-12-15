@@ -154,13 +154,20 @@ class CleaningPipeline:
             if alias in self.datasets:
                 continue
             path = (source or {}).get("path")
+            read_options = dict((source or {}).get("read_options") or {})
+            read_options.pop("trust_pickle", None)  # a pipeline file cannot grant trust
+            if (source or {}).get("file_type") == "pickle" or str(path).lower().endswith((".pkl", ".pickle")):
+                raise ValueError(
+                    f"Dataset '{alias}' is a pickle file; pickles are never loaded from a pipeline file. "
+                    f"Register it explicitly: broom.add_dataset('{alias}', path, trust_pickle=True)."
+                )
             if not path:
                 raise ValueError(
                     f"The pipeline uses dataset '{alias}', which is not registered and has no source path. "
                     f"Register it first (broom.add_dataset('{alias}', ...) or --dataset {alias}=PATH)."
                 )
             self.datasets.load(alias, path, file_type=source.get("file_type"), engine=engine,
-                               base_dir=base_dir, **(source.get("read_options") or {}))
+                               base_dir=base_dir, **read_options)
 
     # ------------------------------------------------------------------
     # Persistence

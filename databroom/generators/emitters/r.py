@@ -507,6 +507,122 @@ def _one_hot(step, state):
     return [f"mutate({', '.join(exprs)})", f"select(-all_of({strings(p['columns'])}))"]
 
 
+# ---------------------------------------------------------------------------
+# Integration
+# ---------------------------------------------------------------------------
+
+R_OP_HELPERS["db_check_unique"] = (
+    "db_check_unique <- function(x, keys, what) {\n"
+    "  k <- x[complete.cases(x[keys]), keys, drop = FALSE]\n"
+    "  if (anyDuplicated(k)) stop(sprintf(\"Join validation failed: %s has duplicated keys\", what))\n"
+    "  invisible(TRUE)\n"
+    "}"
+)
+R_OP_HELPERS["db_join_rows"] = (
+    "db_join_rows <- function(x, y, xk, yk, how) {\n"
+    "  if (how == \"cross\") return(as.numeric(nrow(x)) * nrow(y))\n"
+    "  if (how %in% c(\"semi\", \"anti\")) return(nrow(x))\n"
+    "  cx <- x[complete.cases(x[xk]), xk, drop = FALSE] %>% count(across(everything()), name = \".nx\")\n"
+    "  cy <- y[complete.cases(y[yk]), yk, drop = FALSE] %>% count(across(everything()), name = \".ny\")\n"
+    "  m <- inner_join(cx, cy, by = setNames(yk, xk))\n"
+    "  matched <- sum(as.numeric(m$.nx) * m$.ny)\n"
+    "  lo <- nrow(x) - sum(m$.nx); ro <- nrow(y) - sum(m$.ny)\n"
+    "  matched + (if (how %in% c(\"left\", \"outer\")) lo else 0) + (if (how %in% c(\"right\", \"outer\")) ro else 0)\n"
+    "}"
+)
+
+
+@emitter.handles("join")
+def _join(step, state):
+    from databroom.core.ops.integration import output_plan
+    p = step.params
+    if not step.resolved:
+        raise Unsupported("the other dataset's schema was not recorded (re-run the pipeline)")
+    how = p["how"]
+    other = f"datasets[[{string(p['other'])}]]"
+    if how == "cross":
+        lk, rk = [], []
+    elif p["on"]:
+        lk, rk = list(p["on"]), list(p["on"])
+    else:
+        lk, rk = list(p["left_on"]), list(p["right_on"])
+    left_cols = step.schema_before()
+    mapping, coalesce = output_plan(left_cols, step.resolved["other"]["columns"], rk, p["on"], how,
+                                    p["suffix"], p["indicator"])
+    pieces = []
+    if p["validate"] in ("1:1", "1:m") and lk:
+        _helper(state, "db_check_unique")
+        pieces.append(RStatement(f'db_check_unique(df, {strings(lk)}, "the current data")'))
+    if p["validate"] in ("1:1", "m:1") and rk:
+        _helper(state, "db_check_unique")
+        pieces.append(RStatement(f'db_check_unique({other}, {strings(rk)}, "the other dataset")'))
+    if p["max_rows"] is not None:
+        _helper(state, "db_join_rows")
+        pieces.append(RStatement(
+            f'if (db_join_rows(df, {other}, {strings(lk)}, {strings(rk)}, {string(how)}) > {p["max_rows"]}) '
+            f'stop("The join would produce more than max_rows={p["max_rows"]} rows")'))
+    by = "join_by(" + ", ".join(f"{ident(a)} == {ident(b)}" for a, b in zip(lk, rk)) + ")"
+    # Right columns renamed to their output names (keys handled by dplyr)
+    renames = {c: n for c, n in mapping.items() if c != n}
+    y = f"{other} %>% mutate(.db_r = row_number())"
+    if not coalesce and how not in ("semi", "anti", "cross"):
+        # keep a copy of the right keys (pandas keeps both key columns)
+        y += " %>% mutate(" + ", ".join(f"{ident('.db_key_' + str(i))} = {ident(k)}" for i, k in enumerate(rk)) + ")"
+    if renames and how not in ("semi", "anti"):
+        safe = {c: n for c, n in renames.items() if c not in rk}
+        if safe:
+            y += " %>% rename(" + ", ".join(f"{ident(n)} = {ident(c)}" for c, n in safe.items()) + ")"
+    pieces.append(RStatement(f".db_y <- {y}"))
+    pieces.append("mutate(.db_l = row_number())")
+    if how in ("semi", "anti"):
+        pieces.append(f'{how}_join(.db_y, by = {by}, na_matches = "never")')
+        pieces.append("select(-.db_l)")
+        return pieces
+    if how == "cross":
+        pieces.append("cross_join(.db_y)")
+    else:
+        verb = {"inner": "inner_join", "left": "left_join", "right": "right_join", "outer": "full_join"}[how]
+        pieces.append(f'{verb}(.db_y, by = {by}, na_matches = "never", relationship = "many-to-many")')
+    if how == "right":
+        pieces.append("arrange(.db_r, .db_l)")
+    else:
+        pieces.append("arrange(is.na(.db_l), .db_l, .db_r)")
+    if p["indicator"]:
+        pieces.append(f'mutate({ident(p["indicator"])} = case_when(is.na(.db_l) ~ "right_only", '
+                      f'is.na(.db_r) ~ "left_only", .default = "both"))')
+    if not coalesce and how != "cross":
+        restore = ", ".join(f"{ident(mapping[k])} = {ident('.db_key_' + str(i))}" for i, k in enumerate(rk))
+        pieces.append(f"mutate({restore})")
+    final = left_cols + list(mapping.values()) + ([p["indicator"]] if p["indicator"] else [])
+    pieces.append(f"select(all_of({strings(final)}))")
+    return pieces
+
+
+@emitter.handles("concat")
+def _concat(step, state):
+    p = step.params
+    if not step.resolved:
+        raise Unsupported("the datasets' schema was not recorded (re-run the pipeline)")
+    others = ", ".join(f"{ident(a)} = datasets[[{string(a)}]]" for a in p["others"])
+    if p["how"] == "horizontal":
+        return f"bind_cols({', '.join(['df'] + [f'datasets[[{string(a)}]]' for a in p['others']])})"
+    columns, casts = step.resolved["plan"]
+    pieces = []
+    if p["align"] == "strict":
+        for a in p["others"]:
+            pieces.append(RStatement(
+                f'if (!setequal(names(df), names(datasets[[{string(a)}]]))) stop("concat: dataset {a} has different columns")'))
+    bind = f"bind_rows(main = df, {others}"
+    if p["source_column"]:
+        bind += f", .id = {string(p['source_column'])})"
+        pieces.append(RStatement(f"df <- {bind}"))
+        pieces.append(f"relocate({ident(p['source_column'])}, .after = last_col())")
+    else:
+        pieces.append(RStatement(f"df <- {bind})"))
+    pieces.append(f"select(all_of({strings(list(columns) + ([p['source_column']] if p['source_column'] else []))}))")
+    return pieces
+
+
 def context(state: EmitState):
     helpers = []
     for name in state.helpers:

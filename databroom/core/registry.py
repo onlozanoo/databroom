@@ -240,6 +240,9 @@ class OperationSpec:
     def call_kwargs(self, record: Dict[str, Any], datasets=None, engine: Optional[str] = None) -> Dict[str, Any]:
         """Turn recorded parameters into implementation kwargs (aliases -> DataFrames)."""
         kwargs = dict(record)
+        if "_aliases" in inspect.signature(self.impl).parameters:
+            kwargs["_aliases"] = {p.name: kwargs.get(p.name) for p in self.dataset_params()
+                                  if not _engine.is_dataframe(kwargs.get(p.name))}
         for p in self.dataset_params():
             if p.name not in kwargs or kwargs[p.name] is None:
                 continue

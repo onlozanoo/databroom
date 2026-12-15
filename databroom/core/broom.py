@@ -13,7 +13,7 @@ from databroom.core.debug_logger import debug_log
 from databroom.core.file_io import DatabroomFallbackWarning, LoadReport
 from databroom.core.pipeline import CleaningPipeline
 
-_LOADER_ERROR_LABELS = {"csv": "CSV", "excel": "Excel", "json": "JSON", "parquet": "Parquet"}
+_LOADER_ERROR_LABELS = {"csv": "CSV", "excel": "Excel", "json": "JSON", "parquet": "Parquet", "pickle": "pickle"}
 
 
 class Broom:
@@ -51,6 +51,8 @@ class Broom:
                 threshold_mb=polars_threshold_mb,
                 **kwargs,
             )
+        except file_io.UntrustedPickleError:
+            raise
         except Exception as e:
             debug_log(f"Error loading {file_type}: {e}", "BROOM")
             raise ValueError(f"Error loading {_LOADER_ERROR_LABELS.get(file_type, file_type)}: {e}") from e
@@ -94,6 +96,17 @@ class Broom:
         return cls._load(file_source, "parquet", engine, polars_threshold_mb, **parquet_kwargs)
 
     @classmethod
+    def from_pickle(cls, file_source, trust_pickle: bool = False, engine: Optional[str] = eng.AUTO,
+                    polars_threshold_mb: Optional[float] = None):
+        """
+        Create Broom from a pickled DataFrame.
+
+        Unpickling can execute arbitrary code: pass trust_pickle=True only for
+        files you created or obtained from a trusted source.
+        """
+        return cls._load(file_source, "pickle", engine, polars_threshold_mb, trust_pickle=trust_pickle)
+
+    @classmethod
     def from_file(cls, file_source, file_type=None, engine: Optional[str] = eng.AUTO,
                   polars_threshold_mb: Optional[float] = None, **kwargs):
         """Smart factory method - auto-detects file type (csv, excel, json, parquet) and engine."""
@@ -128,6 +141,11 @@ class Broom:
     def save(self, path: str, compression: Optional[str] = "zstd") -> str:
         """Save the current DataFrame; format from the extension (.csv, .xlsx, .json, .parquet)."""
         return file_io.write_file(self.get_df(), path, compression=compression)
+
+    def to_clipboard(self, excel: bool = True):
+        """Copy the current DataFrame to the system clipboard (tab separated)."""
+        file_io.to_clipboard(self.get_df(), excel=excel)
+        return self
 
     def to_parquet(self, path: str, compression: Optional[str] = "zstd") -> str:
         """Save the current DataFrame as Parquet and return the path."""
