@@ -43,6 +43,14 @@ def initialize_session_state():
         st.session_state.uploaded_pipeline_name = None
         debug_log("Initialized uploaded_pipeline_name in session state", "GUI")
 
+    # Engine chosen at import time ('auto', 'pandas' or 'polars')
+    if 'engine_choice' not in st.session_state:
+        st.session_state.engine_choice = 'auto'
+
+    # Parquet conversion result (bytes ready for download)
+    if 'parquet_export' not in st.session_state:
+        st.session_state.parquet_export = None
+
     # Profiling report storage
     if 'profiling_report' not in st.session_state:
         st.session_state.profiling_report = None
@@ -73,4 +81,6 @@ def reset_data():
     st.session_state.uploaded_pipeline = None
     st.session_state.uploaded_pipeline_name = None
     st.session_state.profiling_report = None
+    st.session_state.engine_choice = 'auto'
+    st.session_state.parquet_export = None
     debug_log("Reset all data in session state", "GUI")

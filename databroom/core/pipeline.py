@@ -4,23 +4,32 @@ from databroom.core.history_tracker import CleaningCommand
 from databroom.core.pipeline_io import save_pipeline, load_pipeline
 from databroom.core.debug_logger import debug_log
 from databroom.core import cleaning_ops
+from databroom.core.engine import copy_df, detect_backend
 import inspect
 
-# Get the function names in cleaning_ops
-available_functions = [name for name, obj in inspect.getmembers(cleaning_ops, inspect.isfunction)]
+# Public operations *defined* in cleaning_ops (imported helpers are excluded)
+available_functions = [
+    name for name, obj in inspect.getmembers(cleaning_ops, inspect.isfunction)
+    if not name.startswith('_') and obj.__module__ == cleaning_ops.__name__
+]
 
 class CleaningPipeline:
     def __init__(self, df):
         debug_log(f"Initializing CleaningPipeline with DataFrame shape: {df.shape}", "PIPELINE")
         self.df = df
-        self.df_original = df.copy() # Store the original DataFrame
+        self.df_original = copy_df(df)  # Store the original DataFrame
         self.operations = available_functions
         self.history_list = []
-        self.df_snapshots = [df.copy()]  # Store DataFrame snapshots for step back
+        self.df_snapshots = [copy_df(df)]  # Store DataFrame snapshots for step back
         debug_log(f"Pipeline initialized with {len(self.operations)} operations: {self.operations}", "PIPELINE")
         debug_log(f"Original DataFrame stored - Shape: {self.df_original.shape}", "PIPELINE")
         debug_log(f"Initial snapshot stored - Total snapshots: {len(self.df_snapshots)}", "PIPELINE")
     
+    @property
+    def engine(self):
+        """Engine of the current DataFrame ('pandas' or 'polars')."""
+        return detect_backend(self.df)
+
     def get_current_dataframe(self):
         """Return the current state of the DataFrame."""
         return self.df
@@ -60,7 +69,7 @@ class CleaningPipeline:
             debug_log(f"Removed operation from history: {removed_operation}", "PIPELINE")
         
         # Restore previous DataFrame state
-        self.df = self.df_snapshots[-1].copy()
+        self.df = copy_df(self.df_snapshots[-1])
         debug_log(f"Stepped back - New shape: {self.df.shape}, snapshots: {len(self.df_snapshots)}, history: {len(self.history_list)}", "PIPELINE")
         
         return self.df
@@ -68,9 +77,9 @@ class CleaningPipeline:
     def restore(self):
         """Restore the DataFrame to its original state."""
         debug_log("Restoring DataFrame to original state", "PIPELINE")
-        self.df = self.df_original.copy()
+        self.df = copy_df(self.df_original)
         self.history_list = []
-        self.df_snapshots = [self.df_original.copy()]
+        self.df_snapshots = [copy_df(self.df_original)]
         debug_log(f"DataFrame restored - Shape: {self.df.shape}, snapshots: {len(self.df_snapshots)}, history cleared", "PIPELINE")
         return self.df
         
@@ -109,7 +118,7 @@ class CleaningPipeline:
             debug_log(f"History list now has {len(self.history_list)} entries", "PIPELINE")
             
             # Store snapshot after successful operation for step back functionality
-            self.df_snapshots.append(self.df.copy())
+            self.df_snapshots.append(copy_df(self.df))
             debug_log(f"Snapshot stored - Total snapshots: {len(self.df_snapshots)}", "PIPELINE")
         
         return self.df
@@ -135,10 +144,9 @@ class CleaningPipeline:
 
         debug_log(f"Loaded history with {len(loaded_history)} entries", "PIPELINE")
         self.history_list = loaded_history
-        print(self.history_list)
         # Reapply operations to the original DataFrame to reconstruct current state
-        self.df = self.df_original.copy()
-        self.df_snapshots = [self.df.copy()]
+        self.df = copy_df(self.df_original)
+        self.df_snapshots = [copy_df(self.df)]
         for record_index in range(len(self.history_list)):
             record = self.history_list[record_index]
             operation = record['function']

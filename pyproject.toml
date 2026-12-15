@@ -17,6 +17,8 @@ maintainers = [
 keywords = [
     "data-cleaning", 
     "pandas", 
+    "polars",
+    "parquet",
     "streamlit", 
     "data-preprocessing", 
     "code-generation",
@@ -41,6 +43,9 @@ classifiers = [
 requires-python = ">=3.8"
 dependencies = [
     "pandas>=1.3.0",
+    "polars>=1.0.0",
+    "pyarrow>=14.0.0",
+    "fastexcel>=0.10.0",
     "numpy>=1.20.0",
     "streamlit>=1.28.0",
     "unidecode>=1.3.0",
@@ -56,6 +61,9 @@ dependencies = [
 [project.optional-dependencies]
 cli = [
     "pandas>=1.3.0",
+    "polars>=1.0.0",
+    "pyarrow>=14.0.0",
+    "fastexcel>=0.10.0",
     "numpy>=1.20.0", 
     "unidecode>=1.3.0",
     "jinja2>=3.0.0",
@@ -66,6 +74,9 @@ cli = [
 ]
 gui = [
     "pandas>=1.3.0",
+    "polars>=1.0.0",
+    "pyarrow>=14.0.0",
+    "fastexcel>=0.10.0",
     "numpy>=1.20.0",
     "streamlit>=1.28.0", 
     "unidecode>=1.3.0",
@@ -88,7 +99,7 @@ databroom = "databroom.cli.main:cli_main"
 databroom_gui = "databroom.gui.app:main"
 
 [tool.setuptools]
-packages = ["databroom", "databroom.cli", "databroom.core", "databroom.gui", "databroom.generators"]
+packages = ["databroom", "databroom.cli", "databroom.core", "databroom.core.backends", "databroom.gui", "databroom.gui.components", "databroom.gui.utils", "databroom.gui.config", "databroom.generators"]
 
 [tool.setuptools.package-data]
 databroom = [
@@ -141,6 +152,7 @@ strict_equality = true
 module = [
     "streamlit",
     "plotly.*",
+    "pyarrow.*",
     "unidecode"
 ]
 ignore_missing_imports = true

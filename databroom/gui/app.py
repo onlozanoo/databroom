@@ -20,8 +20,19 @@ from databroom.gui.components.operations import render_operations
 from databroom.gui.components.controls import render_controls
 from databroom.gui.components.tabs import render_data_tabs
 
+def _relaunch_with_streamlit():
+    """Started as a plain script (e.g. the databroom_gui entry point): start a Streamlit server."""
+    import subprocess
+    from databroom.gui.launcher import streamlit_command
+    subprocess.run(streamlit_command())
+
 def main():
     """Main application entry point."""
+    from streamlit import runtime
+    if not runtime.exists():
+        _relaunch_with_streamlit()
+        return
+
     debug_log("Starting Databroom application", "GUI")
     
     # Setup page configuration
@@ -72,12 +83,15 @@ def _render_welcome_screen():
     - CSV files (`.csv`)
     - Excel files (`.xlsx`, `.xls`)
     - JSON files (`.json`)
+    - Parquet files (`.parquet`)
     
     ### Features:
     - **Interactive GUI** - Visual data cleaning with live preview
     - **Code Generation** - Export reproducible Python/pandas and R/tidyverse code
     - **History Tracking** - Undo operations and track cleaning steps
     - **One-click Export** - Download cleaned data and generated scripts
+    - **Automatic engine** - pandas for small files, polars for large ones (≥ 50 MB)
+    - **Parquet conversion** - Convert any file to Parquet for much faster future loads
     """)
 
 if __name__ == "__main__":

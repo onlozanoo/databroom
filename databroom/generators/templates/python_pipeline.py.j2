@@ -3,29 +3,38 @@
 {{ macros.header(date) }}
 
 # Required installation: pip install databroom
-import pandas as pd
 from databroom import Broom
 
 # Load your dataset using Databroom
+{% if engine and engine != 'auto' %}
+# Engine: {{ engine }} (Databroom picks pandas or polars from the file size when engine="auto")
+df = Broom.from_file("{{ filename or 'your_data_file.csv' }}", engine="{{ engine }}")
+{% else %}
+# Engine is chosen automatically: pandas below 50 MB, polars above
 df = Broom.from_file("{{ filename or 'your_data_file.csv' }}")
-print(f"Original shape: {df.get_df().shape}")
+{% endif %}
+print(f"Loaded with {df.engine} - original shape: {df.get_df().shape}")
 
 # Apply cleaning operations
 {{steps}}
 
-# Get the cleaned DataFrame
-df_cleaned = df.pipeline.df
+# Get the cleaned DataFrame (pandas or polars, depending on the engine)
+df_cleaned = df.get_df()
+df_original = df.pipeline.df_original
 
 # Display results
 print("Data cleaning completed!")
-print(f"Original shape: {df.pipeline.df_original.shape}")
+print(f"Original shape: {df_original.shape}")
 print(f"Final shape: {df_cleaned.shape}")
-print(f"Columns removed: {df.pipeline.df_original.shape[1] - df_cleaned.shape[1]}")
-print(f"Rows removed: {df.pipeline.df_original.shape[0] - df_cleaned.shape[0]}")
+print(f"Columns removed: {df_original.shape[1] - df_cleaned.shape[1]}")
+print(f"Rows removed: {df_original.shape[0] - df_cleaned.shape[0]}")
 print("\nFirst 5 rows of cleaned data:")
 print(df_cleaned.head())
 
-# Optionally save the cleaned data
-# df_cleaned.to_csv("cleaned_data.csv", index=False)
+# Optionally save the cleaned data (.csv, .xlsx, .json or .parquet - works on both engines)
+# df.save("cleaned_data.parquet")
+# Or directly on the DataFrame:
+# df_cleaned.to_csv("cleaned_data.csv", index=False)   # pandas
+# df_cleaned.write_csv("cleaned_data.csv")             # polars
 
 {{ macros.footer() }}

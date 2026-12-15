@@ -28,3 +28,4 @@ venv/
 AGENTS.md
 .claude
 .gitignore
+.streamlit/

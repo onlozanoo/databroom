@@ -1,111 +1,150 @@
 # broom.py
 
-from databroom.core.pipeline import CleaningPipeline
-from databroom.core.debug_logger import debug_log
-import pandas as pd
+import warnings
+from pathlib import Path
+from typing import Optional
 
-def manejo_errores_csv(cls, file_source, **csv_kwargs):
-    # When file has problems with utf-8 encoding, try to read it with latin-1 encoding
-    try:
-        df = pd.read_csv(file_source, encoding='latin-1', **csv_kwargs)
-        return df
-    except Exception as e:
-        raise ValueError(f"Error loading CSV: {e}")
+from databroom.core import engine as eng
+from databroom.core import file_io
+from databroom.core.debug_logger import debug_log
+from databroom.core.file_io import DatabroomFallbackWarning, LoadReport
+from databroom.core.pipeline import CleaningPipeline
+
+_LOADER_ERROR_LABELS = {"csv": "CSV", "excel": "Excel", "json": "JSON", "parquet": "Parquet"}
+
 
 class Broom:
-    def __init__(self, df: pd.DataFrame):
-        debug_log(f"Initializing Broom with DataFrame shape: {df.shape}", "BROOM")
+    """
+    Fluent DataFrame cleaning API that runs on pandas or polars.
+
+    When loading from a file the engine is chosen automatically from the file
+    size (pandas below the threshold, polars at or above it). Pass
+    engine="pandas" / "polars" to force one, or polars_threshold_mb to change
+    the threshold (default 50 MB, env var DATABROOM_POLARS_THRESHOLD_MB).
+    """
+
+    def __init__(self, df, load_report: Optional[LoadReport] = None):
+        eng.ensure_dataframe(df)
+        debug_log(f"Initializing Broom with {eng.detect_backend(df)} DataFrame shape: {df.shape}", "BROOM")
         self.df = df
+        self.load_report = load_report
         self.pipeline = CleaningPipeline(self.df)
         debug_log(f"Broom initialized - Pipeline created with {len(self.pipeline.operations)} available operations", "BROOM")
-        debug_log(f"Available operations: {self.pipeline.operations}", "BROOM")
-    
+
+    # ------------------------------------------------------------------
+    # Factories
+    # ------------------------------------------------------------------
+
     @classmethod
-    def from_csv(cls, file_source, **csv_kwargs):
-        """Create Broom from CSV file or uploaded file object."""
-        debug_log(f"Loading CSV file - Type: {type(file_source)}", "BROOM")
+    def _load(cls, file_source, file_type: Optional[str], engine: Optional[str],
+              polars_threshold_mb: Optional[float], **kwargs):
+        file_type = file_type or file_io.detect_file_type(file_source)
+        debug_log(f"Loading {file_type} - source type: {type(file_source)}", "BROOM")
         try:
-            # Handle both file paths and uploaded file objects
-            if hasattr(file_source, 'read'):  # Streamlit uploaded file
-                debug_log("Detected Streamlit uploaded file object", "BROOM")
-                df = pd.read_csv(file_source, **csv_kwargs)
-            else:  # File path string
-                debug_log(f"Detected file path: {file_source}", "BROOM")
-                df = pd.read_csv(file_source, **csv_kwargs)
-            debug_log(f"CSV loaded successfully - Shape: {df.shape}", "BROOM")
-            return cls(df)
+            df, report = file_io.read_file(
+                file_source,
+                file_type=file_type,
+                engine=engine,
+                threshold_mb=polars_threshold_mb,
+                **kwargs,
+            )
         except Exception as e:
-            debug_log(f"Error loading CSV: {e}", "BROOM")
-            df = manejo_errores_csv(cls, file_source, **csv_kwargs)
-            return cls(df)
-    
+            debug_log(f"Error loading {file_type}: {e}", "BROOM")
+            raise ValueError(f"Error loading {_LOADER_ERROR_LABELS.get(file_type, file_type)}: {e}") from e
+
+        debug_log(report.summary(), "BROOM")
+        broom = cls(df, load_report=report)
+        if report.fallback_used:
+            name = Path(report.source_name or "data").name
+            warnings.warn(
+                report.fallback_message()
+                + f" Keep it with broom.save_temp_parquet('{Path(name).stem}.parquet')"
+                + f" or run `databroom convert {name}`.",
+                DatabroomFallbackWarning,
+                stacklevel=3,
+            )
+        return broom
+
     @classmethod
-    def from_excel(cls, file_source, sheet_name=0, **excel_kwargs):
-        """Create Broom from Excel file."""
-        try:
-            if hasattr(file_source, 'read'):
-                df = pd.read_excel(file_source, sheet_name=sheet_name, **excel_kwargs)
-            else:
-                df = pd.read_excel(file_source, sheet_name=sheet_name, **excel_kwargs)
-            return cls(df)
-        except Exception as e:
-            raise ValueError(f"Error loading Excel: {e}")
-    
+    def from_csv(cls, file_source, engine: Optional[str] = eng.AUTO,
+                 polars_threshold_mb: Optional[float] = None, **csv_kwargs):
+        """Create Broom from a CSV file path or uploaded file object."""
+        return cls._load(file_source, "csv", engine, polars_threshold_mb, **csv_kwargs)
+
     @classmethod
-    def from_json(cls, file_source, **json_kwargs):
-        """Create Broom from JSON file."""
-        try:
-            if hasattr(file_source, 'read'):
-                df = pd.read_json(file_source, **json_kwargs)
-            else:
-                df = pd.read_json(file_source, **json_kwargs)
-            return cls(df)
-        except Exception as e:
-            raise ValueError(f"Error loading JSON: {e}")
-    
+    def from_excel(cls, file_source, sheet_name=0, engine: Optional[str] = eng.AUTO,
+                   polars_threshold_mb: Optional[float] = None, **excel_kwargs):
+        """Create Broom from an Excel file."""
+        return cls._load(file_source, "excel", engine, polars_threshold_mb,
+                         sheet_name=sheet_name, **excel_kwargs)
+
     @classmethod
-    def from_file(cls, file_source, file_type=None, **kwargs):
-        """Smart factory method - auto-detects file type."""
-        debug_log(f"Auto-detecting file type for: {type(file_source)}", "BROOM")
-        
-        # Auto-detect file type if not provided
-        if file_type is None:
-            if hasattr(file_source, 'name'):  # Uploaded file
-                filename = file_source.name.lower()
-                debug_log(f"Uploaded file detected: {filename}", "BROOM")
-            else:  # File path
-                filename = str(file_source).lower()
-                debug_log(f"File path detected: {filename}", "BROOM")
-            
-            if filename.endswith('.csv'):
-                file_type = 'csv'
-            elif filename.endswith(('.xlsx', '.xls')):
-                file_type = 'excel'
-            elif filename.endswith('.json'):
-                file_type = 'json'
-            else:
-                debug_log(f"Unsupported file extension in: {filename}", "BROOM")
-                raise ValueError(f"Unsupported file type: {filename}")
-        
-        debug_log(f"File type determined: {file_type}", "BROOM")
-        
-        # Delegate to specific factory method
-        if file_type == 'csv':
-            debug_log("Delegating to from_csv method", "BROOM")
-            return cls.from_csv(file_source, **kwargs)
-        elif file_type == 'excel':
-            debug_log("Delegating to from_excel method", "BROOM")
-            return cls.from_excel(file_source, **kwargs)
-        elif file_type == 'json':
-            debug_log("Delegating to from_json method", "BROOM")
-            return cls.from_json(file_source, **kwargs)
-        else:
-            debug_log(f"Unsupported file type after detection: {file_type}", "BROOM")
-            raise ValueError(f"Unsupported file type: {file_type}")
-        
-    def get_df(self) -> pd.DataFrame:
-        """Return the current state of the DataFrame."""
-        return self.pipeline.get_current_dataframe()
+    def from_json(cls, file_source, engine: Optional[str] = eng.AUTO,
+                  polars_threshold_mb: Optional[float] = None, **json_kwargs):
+        """Create Broom from a JSON file."""
+        return cls._load(file_source, "json", engine, polars_threshold_mb, **json_kwargs)
+
+    @classmethod
+    def from_parquet(cls, file_source, engine: Optional[str] = eng.AUTO,
+                     polars_threshold_mb: Optional[float] = None, **parquet_kwargs):
+        """Create Broom from a Parquet file."""
+        return cls._load(file_source, "parquet", engine, polars_threshold_mb, **parquet_kwargs)
+
+    @classmethod
+    def from_file(cls, file_source, file_type=None, engine: Optional[str] = eng.AUTO,
+                  polars_threshold_mb: Optional[float] = None, **kwargs):
+        """Smart factory method - auto-detects file type (csv, excel, json, parquet) and engine."""
+        return cls._load(file_source, file_type, engine, polars_threshold_mb, **kwargs)
+
+    # ------------------------------------------------------------------
+    # Engine / data access
+    # ------------------------------------------------------------------
+
+    @property
+    def engine(self) -> str:
+        """Engine of the current DataFrame: 'pandas' or 'polars'."""
+        return self.pipeline.engine
+
+    def get_df(self, as_: Optional[str] = None):
+        """Return the current DataFrame (optionally converted: as_='pandas' or 'polars')."""
+        df = self.pipeline.get_current_dataframe()
+        return eng.convert(df, as_) if as_ else df
+
+    def to_pandas(self):
+        """Return the current DataFrame as pandas."""
+        return self.get_df(as_=eng.PANDAS)
+
+    def to_polars(self):
+        """Return the current DataFrame as polars."""
+        return self.get_df(as_=eng.POLARS)
+
+    # ------------------------------------------------------------------
+    # Saving / Parquet
+    # ------------------------------------------------------------------
+
+    def save(self, path: str, compression: Optional[str] = "zstd") -> str:
+        """Save the current DataFrame; format from the extension (.csv, .xlsx, .json, .parquet)."""
+        return file_io.write_file(self.get_df(), path, compression=compression)
+
+    def to_parquet(self, path: str, compression: Optional[str] = "zstd") -> str:
+        """Save the current DataFrame as Parquet and return the path."""
+        if Path(path).suffix.lower() not in (".parquet", ".pq"):
+            path = str(Path(path).with_suffix(".parquet"))
+        return file_io.write_file(self.get_df(), path, compression=compression)
+
+    def save_temp_parquet(self, path: Optional[str] = None) -> str:
+        """
+        Keep the temporary Parquet created by the Parquet bridge (polars fallback).
+
+        Defaults to the source file name with a .parquet extension.
+        """
+        report = self.load_report
+        if not report or not report.fallback_used or not report.temp_parquet_path:
+            raise ValueError("No temporary Parquet available: the file was read directly. Use to_parquet() instead.")
+        destination = path or file_io.default_parquet_path(report.source_name or "data.parquet")
+        return file_io.save_parquet_copy(report.temp_parquet_path, destination)
+
+    convert_to_parquet = staticmethod(file_io.convert_to_parquet)
 
     def get_history(self):
         """Return the complete history of operations performed."""
@@ -113,9 +152,7 @@ class Broom:
     
     def reset(self):
         """Reset the DataFrame to its initial state."""
-        self.pipeline.df = self.pipeline.df_original.copy()
-        self.pipeline.history_list = []
-        self.pipeline.df_snapshots = [self.pipeline.df_original.copy()]
+        self.pipeline.restore()
         return self
     
     def can_step_back(self):

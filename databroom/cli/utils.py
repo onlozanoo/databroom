@@ -1,18 +1,21 @@
 # databroom/cli/utils.py
 
 import os
+import warnings
 from pathlib import Path
 from typing import Optional, Dict, Any
-import pandas as pd
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
+from databroom.core import engine as eng
+from databroom.core import file_io
 from databroom.core.broom import Broom
 from databroom.generators.base import CodeGenerator
 from .config import (
     FILE_TYPE_MAPPING, 
     SUPPORTED_INPUT_FORMATS, 
     SUPPORTED_OUTPUT_FORMATS,
+    SUPPORTED_ENGINES,
     SUPPORTED_LANGUAGES,
     MESSAGES
 )
@@ -62,31 +65,75 @@ def validate_output_file(file_path: str) -> bool:
     
     return True
 
-def load_dataframe(file_path: str, **kwargs) -> Optional[Broom]:
-    """Loads DataFrame using Broom factory methods"""
+def validate_engine(engine: str) -> bool:
+    """Validates the --engine option"""
+    if engine.lower() not in SUPPORTED_ENGINES:
+        console.print(f"Unsupported engine: {engine}. Use one of: {', '.join(SUPPORTED_ENGINES)}", style="red")
+        return False
+    return True
+
+def load_dataframe(file_path: str, engine: str = "auto",
+                   polars_threshold_mb: Optional[float] = None, **kwargs) -> Optional[Broom]:
+    """Loads DataFrame using Broom factory methods (engine picked from the file size when 'auto')"""
     try:
-        # Auto-detection using Broom's from_file method
-        broom = Broom.from_file(file_path, **kwargs)
+        with warnings.catch_warnings():
+            # The CLI shows its own notice for the Parquet bridge (see show_fallback_notice)
+            warnings.simplefilter("ignore", file_io.DatabroomFallbackWarning)
+            broom = Broom.from_file(file_path, engine=engine,
+                                    polars_threshold_mb=polars_threshold_mb, **kwargs)
         return broom
     except Exception as e:
         console.print(f"Error loading file: {e}", style="red")
         return None
 
-def save_dataframe(df: pd.DataFrame, output_path: str) -> bool:
-    """Saves DataFrame based on file extension"""
+def show_engine_info(broom: Broom):
+    """Shows which engine was selected and why"""
+    report = broom.load_report
+    if report is None:
+        return
+    detail = report.reason if "threshold" in report.reason else f"{report.size_label}; {report.reason}"
+    console.print(f"Engine: [bold cyan]{broom.engine}[/bold cyan] [dim]({detail})[/dim]")
+
+def show_fallback_notice(broom: Broom, input_file: str):
+    """Explains the Parquet bridge when polars could not read the input directly"""
+    report = broom.load_report
+    if report is None or not report.fallback_used:
+        return
+    text = "\n".join([
+        "[bold]Polars could not read the file directly.[/bold]",
+        f"[dim]Reason: {report.fallback_reason}[/dim]",
+        "",
+        "It was read with pandas and converted to a temporary Parquet file, "
+        "so processing continues on polars:",
+        f"[cyan]{report.temp_parquet_path}[/cyan]",
+        "",
+        "[bold green]Tip:[/bold green] save it as Parquet to load much faster next time:",
+        f"  [green]databroom convert[/green] [cyan]{input_file}[/cyan]",
+        "  or add [blue]--save-parquet[/blue] to this command",
+    ])
+    console.print(Panel(text, title="Parquet bridge used", border_style="yellow", padding=(1, 2)))
+
+def save_input_as_parquet(broom: Broom, input_file: str, target: Optional[str] = None) -> Optional[str]:
+    """Saves the loaded input as Parquet (keeps the bridge temp file when one exists)"""
+    destination = target or file_io.default_parquet_path(input_file)
     try:
-        ext = Path(output_path).suffix.lower()
-        
-        if ext == '.csv':
-            df.to_csv(output_path, index=False)
-        elif ext in ['.xlsx', '.xls']:
-            df.to_excel(output_path, index=False)
-        elif ext == '.json':
-            df.to_json(output_path, orient='records', indent=2)
+        report = broom.load_report
+        if report is not None and report.fallback_used:
+            saved = broom.save_temp_parquet(destination)
         else:
-            console.print(f"Unsupported output format: {ext}", style="red")
-            return False
-        
+            if Path(destination).suffix.lower() not in (".parquet", ".pq"):
+                destination = str(Path(destination).with_suffix(".parquet"))
+            saved = file_io.write_file(broom.pipeline.df_original, destination)
+        console.print(f"Input saved as Parquet: {saved}", style="green")
+        return saved
+    except Exception as e:
+        console.print(f"Error saving Parquet: {e}", style="red")
+        return None
+
+def save_dataframe(df, output_path: str) -> bool:
+    """Saves a pandas or polars DataFrame based on file extension"""
+    try:
+        file_io.write_file(df, output_path)
         console.print(MESSAGES['saved_data'].format(path=output_path), style="green")
         return True
         
@@ -94,7 +141,8 @@ def save_dataframe(df: pd.DataFrame, output_path: str) -> bool:
         console.print(f"Error saving file: {e}", style="red")
         return False
 
-def generate_and_save_code(broom: Broom, output_path: str, language: str) -> bool:
+def generate_and_save_code(broom: Broom, output_path: str, language: str,
+                           data_file: Optional[str] = None) -> bool:
     """Generates and saves code using CodeGenerator"""
     try:
         # Normalize language
@@ -108,7 +156,8 @@ def generate_and_save_code(broom: Broom, output_path: str, language: str) -> boo
         # Generate code using Jinja2 templates
         generator = CodeGenerator(language=lang)
         generator.load_history(broom.get_history())
-        generator.export_code(output_path)
+        pinned_engine = broom.engine if broom.load_report and broom.load_report.reason.startswith("engine forced") else None
+        generator.export_code(output_path, data_filename=data_file, engine=pinned_engine)
         
         console.print(MESSAGES['saved_code'].format(path=output_path), style="green")
         return True
@@ -117,21 +166,20 @@ def generate_and_save_code(broom: Broom, output_path: str, language: str) -> boo
         console.print(f"Error generating code: {e}", style="red")
         return False
 
-def show_dataframe_info(df: pd.DataFrame, title: str = "DataFrame Info"):
-    """Displays DataFrame information in table format"""
+def show_dataframe_info(df, title: str = "DataFrame Info"):
+    """Displays DataFrame information in table format (pandas or polars)"""
     table = Table(title=title, show_header=True, header_style="bold magenta")
     table.add_column("Property", style="cyan")
     table.add_column("Value", style="white")
     
-    # Basic information
-    table.add_row("Shape", f"{df.shape[0]:,} rows × {df.shape[1]:,} columns")
-    table.add_row("Memory Usage", f"{df.memory_usage(deep=True).sum() / 1024**2:.2f} MB")
-    table.add_row("Null Values", f"{df.isnull().sum().sum():,}")
-    table.add_row("Duplicate Rows", f"{df.duplicated().sum():,}")
+    rows, cols = eng.shape(df)
+    table.add_row("Engine", eng.detect_backend(df))
+    table.add_row("Shape", f"{rows:,} rows × {cols:,} columns")
+    table.add_row("Memory Usage", f"{eng.memory_bytes(df) / 1024**2:.2f} MB")
+    table.add_row("Null Values", f"{eng.total_missing(df):,}")
+    table.add_row("Duplicate Rows", f"{eng.duplicate_count(df):,}")
     
-    # Data types
-    dtype_counts = df.dtypes.value_counts()
-    dtype_str = ", ".join([f"{count} {dtype}" for dtype, count in dtype_counts.items()])
+    dtype_str = ", ".join(f"{count} {dtype}" for dtype, count in eng.dtype_summary(df).items())
     table.add_row("Data Types", dtype_str)
     
     console.print(table)

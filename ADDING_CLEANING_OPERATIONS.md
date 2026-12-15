@@ -6,28 +6,50 @@ Esta guía explica paso a paso cómo añadir nuevas operaciones de limpieza (`cl
 
 Para añadir una nueva operación de limpieza a Databroom necesitas hacer cambios en **5 archivos principales**:
 
-1. **`databroom/core/cleaning_ops.py`** - La función principal de limpieza
-2. **`databroom/core/broom.py`** - El método wrapper para la API fluida
-3. **`databroom/generators/base.py`** - La generación de código R + valores por defecto
-4. **`databroom/cli/commands.py`** - Integración CLI (parámetros y flags)
-5. **`databroom/gui/app.py`** - Integración GUI (botones y configuración)
+1. **`databroom/core/backends/pandas_ops.py` + `polars_ops.py`** - La implementación para cada motor (pandas y polars)
+2. **`databroom/core/cleaning_ops.py`** - El dispatcher público (validación + envío al motor correcto)
+3. **`databroom/core/broom.py`** - El método wrapper para la API fluida
+4. **`databroom/generators/base.py`** - La generación de código R + valores por defecto
+5. **`databroom/cli/commands.py`** - Integración CLI (parámetros y flags)
+6. **`databroom/gui/components/operations.py`** - Integración GUI (botones y configuración)
+
+> ⚙️ **Dos motores:** Databroom elige pandas (< 50 MB) o polars (≥ 50 MB) al cargar un archivo.
+> Toda operación **debe** tener una versión pandas y un espejo polars con el mismo nombre y firma.
+> `tests/core/test_backend_parity.py` falla si falta el espejo o si los resultados difieren.
 
 ## 🔧 Paso a paso detallado
 
-### **Paso 1: Función principal (`cleaning_ops.py`)**
+### **Paso 1: Implementaciones por motor (`backends/pandas_ops.py` y `backends/polars_ops.py`)**
 
 ```python
+# backends/pandas_ops.py
 def tu_operacion(df: pd.DataFrame, param1: tipo = default) -> pd.DataFrame:
-    """Descripción que aparece en CLI/GUI."""
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
-    
+    """Descripción corta."""
     result_df = df.copy()
-    # Tu lógica aquí
+    # Tu lógica pandas aquí
     return result_df
+
+# backends/polars_ops.py  (mismo nombre, misma firma, mismo resultado)
+def tu_operacion(df: pl.DataFrame, param1: tipo = default) -> pl.DataFrame:
+    """Descripción corta."""
+    # Tu lógica polars aquí (con expresiones, sin bucles por fila)
+    return df.with_columns(...)
 ```
 
-**Requisitos:** Validar entrada, trabajar sobre copia, retornar DataFrame.
+Añade también el nombre a `PRIMITIVE_OPERATIONS` en `backends/__init__.py`.
+La lógica de texto compartida (acentos, snake_case, listas de columnas) vive en `backends/_text.py`.
+
+### **Paso 1b: Dispatcher público (`cleaning_ops.py`)**
+
+```python
+def tu_operacion(df, param1: tipo = default):
+    """Descripción que aparece en CLI/GUI."""
+    backend = _impl(df)          # valida pandas/polars y elige el módulo
+    # validaciones de parámetros comunes a ambos motores aquí
+    return backend.tu_operacion(df, param1=param1)
+```
+
+**Requisitos:** Validar en el dispatcher (mensajes idénticos para ambos motores), no modificar el DataFrame de entrada, retornar DataFrame. La primera línea del docstring es la ayuda del CLI.
 
 ### **Paso 2: Método wrapper (`broom.py`)**
 

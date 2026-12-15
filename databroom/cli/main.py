@@ -4,7 +4,7 @@ import typer
 from rich.console import Console
 from typing import Optional
 
-from .commands import clean_command, run_command, list_operations, gui_command
+from .commands import clean_command, run_command, convert_command, list_operations, gui_command
 from .config import MESSAGES
 
 # Create main application
@@ -52,7 +52,10 @@ app.command(
   \033[2m# 9. Save cleaning pipeline for reuse\033[0m
   \033[32mdatabroom clean\033[0m \033[36mdata.csv\003[0m --clean-all \033[34m--pipeline-file my_pipeline.json\033[0m
 
-  \033[2m# 10. Run a saved pipeline on new data\033[0m
+  \033[2m# 10. Force the polars engine and keep a Parquet copy of the input\033[0m
+  \033[32mdatabroom clean\033[0m \033[36mbig.csv\033[0m --clean-all \033[35m--engine polars --save-parquet\033[0m \033[34m-o clean.parquet\033[0m
+
+  \033[2m# 11. Run a saved pipeline on new data\033[0m
   \033[32mdatabroom run\033[0m \033[36mnew_data.csv\033[0m \033[36mmy_pipeline.json\033[0m \033[34m-o cleaned_new_data.csv\033[0m
 
 \033[1;35mPIPELINE WORKFLOW:\033[0m
@@ -95,6 +98,24 @@ app.command(
   \033[34m[OUTPUTS]\033[0m  - File output and code generation options
 """
 )(run_command)
+
+# Register convert command
+app.command(
+    "convert",
+    help="[bold cyan]Convert a data file to Parquet[/bold cyan] for faster future loads",
+    epilog="""
+\033[1;33mEXAMPLES:\033[0m
+
+  \033[2m# Convert a CSV next to the original (data.parquet)\033[0m
+  \033[32mdatabroom convert\033[0m \033[36mdata.csv\033[0m
+
+  \033[2m# Choose the output path and compression\033[0m
+  \033[32mdatabroom convert\033[0m \033[36mbig.csv\033[0m \033[34m-o lake/big.parquet --compression snappy\033[0m
+
+  \033[2m# Force polars (streams large CSVs without loading them in memory)\033[0m
+  \033[32mdatabroom convert\033[0m \033[36mhuge.csv\033[0m \033[35m--engine polars\033[0m
+"""
+)(convert_command)
 
 # Register info command
 app.command(

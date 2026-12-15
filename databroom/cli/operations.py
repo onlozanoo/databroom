@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Tuple, get_origin
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from databroom.core.broom import Broom
+from databroom.core.engine import copy_df, memory_bytes
 from .config import CLEANING_OPERATIONS, MESSAGES
 
 console = Console()
@@ -15,7 +16,7 @@ class OperationApplier:
         self.broom = broom
         self.verbose = verbose
         self.operations_applied = []
-        self.df_before = broom.get_df().copy()
+        self.df_before = copy_df(broom.get_df())
     
     def apply_operations(self, operation_flags: Dict[str, bool], 
                         operation_params: Dict[str, Any]) -> List[str]:
@@ -147,8 +148,8 @@ class OperationApplier:
             'shape_after': df_after.shape,
             'rows_changed': self.df_before.shape[0] - df_after.shape[0],
             'cols_changed': self.df_before.shape[1] - df_after.shape[1],
-            'memory_before': self.df_before.memory_usage(deep=True).sum(),
-            'memory_after': df_after.memory_usage(deep=True).sum()
+            'memory_before': memory_bytes(self.df_before),
+            'memory_after': memory_bytes(df_after)
         }
 
 def parse_operation_flags_and_params(cli_args: Dict[str, Any]) -> Tuple[Dict[str, bool], Dict[str, Any]]:

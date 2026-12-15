@@ -1,268 +1,159 @@
 # databroom/core/cleaning_ops.py
+"""
+Public cleaning operations.
 
-from typing import Iterable, List, Optional
+Every function here works on both pandas and polars DataFrames: it validates the
+input (shared validation, identical error messages for both engines) and then
+dispatches to the engine-specific implementation in
+``databroom.core.backends.pandas_ops`` / ``polars_ops``.
 
-import pandas as pd
-import unicodedata
-import re
+The pipeline auto-discovers the public functions *defined* in this module, so a
+new operation needs: a pandas implementation, its polars mirror, and a
+dispatcher here (see ADDING_CLEANING_OPERATIONS.md).
+"""
 
-def remove_empty_cols(df: pd.DataFrame, threshold: float = 0.9) -> pd.DataFrame:
+from typing import List, Optional
+
+from databroom.core import engine as _engine
+from databroom.core.backends import pandas_ops as _pandas_ops
+from databroom.core.backends import polars_ops as _polars_ops
+from databroom.core.backends._text import coerce_columns_list as _coerce_columns_list
+
+
+def _impl(df):
+    """Validate the input and return the backend module for its engine."""
+    _engine.ensure_dataframe(df)
+    return _polars_ops if _engine.is_polars(df) else _pandas_ops
+
+
+def _check_columns_exist(df, columns, action: str) -> List[str]:
+    cols = _coerce_columns_list(columns)
+    missing = [col for col in cols if col not in _engine.columns(df)]
+    if missing:
+        raise ValueError(f"Columns not found for {action}: {missing}")
+    return cols
+
+
+# ---------------------------------------------------------------------------
+# Primitive operations (one implementation per engine)
+# ---------------------------------------------------------------------------
+
+def remove_empty_cols(df, threshold: float = 0.9):
     """Remove empty columns from a DataFrame based on a threshold of non-null values."""
-    
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
-    
-    # Calculate the threshold for non-null values
-    thresh = int(threshold * len(df))
-    
-    # Drop columns with less than the threshold of non-null values
-    cleaned_df = df.dropna(axis=1, thresh=thresh)
-    
-    return cleaned_df
+    return _impl(df).remove_empty_cols(df, threshold=threshold)
 
 
-def standardize_column_names(df: pd.DataFrame) -> pd.DataFrame:
-    """Legacy function - Use clean_columns() instead."""
-    return clean_columns(df, remove_empty=False, snake_case=True, remove_accents=False)
+def remove_empty_rows(df, threshold: float = 0.9):
+    """Remove rows that are empty based on a threshold of non-null values."""
+    return _impl(df).remove_empty_rows(df, threshold=threshold)
 
-def normalize_column_names(df: pd.DataFrame) -> pd.DataFrame:
-    """Legacy function - Use clean_columns() instead."""
-    return clean_columns(df, remove_empty=False, snake_case=False, remove_accents=True)
 
-def normalize_values(df: pd.DataFrame) -> pd.DataFrame:
-    """Legacy function - Use clean_rows() instead."""
-    return clean_rows(df, remove_empty=False, clean_text=True, remove_accents=True, snakecase=False)
-
-def clean_columns(df: pd.DataFrame, 
-                remove_empty: bool = True,
-                empty_threshold: float = 0.9, 
-                snake_case: bool = True,
-                remove_accents: bool = True) -> pd.DataFrame:
+def clean_columns(df,
+                  remove_empty: bool = True,
+                  empty_threshold: float = 0.9,
+                  snake_case: bool = True,
+                  remove_accents: bool = True):
     """Comprehensive column cleaning with all operations enabled by default."""
-    
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
-    
-    result_df = df.copy()
-    
-    # Remove empty columns first
-    if remove_empty:
-        result_df = remove_empty_cols(result_df, threshold=empty_threshold)
-    
-    # Remove accents from column names
-    if remove_accents:
-        def remove_accents_func(val):
-            if isinstance(val, str):
-                normalized = unicodedata.normalize('NFKD', val)
-                return normalized.encode('ASCII', 'ignore').decode('utf-8')
-            return val
-        result_df.columns = result_df.columns.map(remove_accents_func)
-    
-    # Convert to snake_case
-    if snake_case:
-        result_df.columns = result_df.columns.str.lower().str.replace(' ', '_').str.replace(r'[^a-z0-9_]', '', regex=True)
-    
-    return result_df
+    return _impl(df).clean_columns(df,
+                                   remove_empty=remove_empty,
+                                   empty_threshold=empty_threshold,
+                                   snake_case=snake_case,
+                                   remove_accents=remove_accents)
 
 
-def clean_rows(df: pd.DataFrame,
-            remove_empty: bool = True, 
-            clean_text: bool = True,
-            remove_accents: bool = True,
-            snakecase: bool = True) -> pd.DataFrame:
+def clean_rows(df,
+               remove_empty: bool = True,
+               clean_text: bool = True,
+               remove_accents: bool = True,
+               snakecase: bool = True):
     """Comprehensive row cleaning with all operations enabled by default."""
-    
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
-    
-    result_df = df.copy()
-    
-    # Remove completely empty rows
-    if remove_empty:
-        result_df = remove_empty_rows(result_df)
-    
-    # Apply text cleaning if enabled
-    if clean_text:
-        def clean_text_value(val):
-            if not isinstance(val, str):
-                return val
-            
-            # Remove accents
-            if remove_accents:
-                normalized = unicodedata.normalize('NFKD', val)
-                val = normalized.encode('ASCII', 'ignore').decode('utf-8')
-            
-            # Apply snake_case transformation (lowercase + standardize spaces)
-            if snakecase:
-                val = val.lower()
-                val = re.sub(r'\s+', '_', val.strip())  # Multiple spaces -> single underscore
-            
-            return val
-        
-        # Apply to all string columns
-        result_df = result_df.map(clean_text_value)
-    
-    return result_df
+    return _impl(df).clean_rows(df,
+                                remove_empty=remove_empty,
+                                clean_text=clean_text,
+                                remove_accents=remove_accents,
+                                snakecase=snakecase)
 
 
-def clean_all(df: pd.DataFrame) -> pd.DataFrame:
-    """Ultimate cleaning function - applies both column and row cleaning with all defaults."""
-    
-    result_df = clean_columns(df)
-    result_df = clean_rows(result_df)
-    
-    return result_df
-
-
-def rename_column(df: pd.DataFrame, old: str, new: str) -> pd.DataFrame:
+def rename_column(df, old: str, new: str):
     """Rename a column while validating the existing and target names."""
-
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
+    backend = _impl(df)
 
     if not isinstance(old, str) or not old:
         raise ValueError("Parameter 'old' must be a non-empty string")
-
     if not isinstance(new, str) or not new:
         raise ValueError("Parameter 'new' must be a non-empty string")
 
-    if old not in df.columns:
+    current = _engine.columns(df)
+    if old not in current:
         raise ValueError(f"Column '{old}' does not exist in the DataFrame")
-
-    if new != old and new in df.columns:
+    if new != old and new in current:
         raise ValueError(f"Column '{new}' already exists; choose a unique name")
 
-    result_df = df.copy()
-    result_df = result_df.rename(columns={old: new})
-
-    return result_df
+    return backend.rename_column(df, old=old, new=new)
 
 
-def _coerce_columns_list(columns: Iterable[str]) -> List[str]:
-    """Normalize iterable of column names into a list of strings."""
-    if columns is None:
-        raise ValueError("Column list cannot be empty")
-
-    if isinstance(columns, str):
-        # Treat comma-separated string as list
-        normalized = [col.strip() for col in columns.split(",") if col.strip()]
-    else:
-        try:
-            iterable = list(columns)
-        except TypeError as exc:
-            raise ValueError("Columns parameter must be an iterable of strings") from exc
-
-        normalized = []
-        for col in iterable:
-            value = str(col).strip()
-            if value:
-                normalized.append(value)
-
-    if not normalized:
-        raise ValueError("Column list cannot be empty")
-    return normalized
-
-
-def reorder_columns(df: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
+def reorder_columns(df, columns: List[str]):
     """Reorder columns, keeping unspecified columns appended in their original order."""
-
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
-
-    desired_order = _coerce_columns_list(columns)
-
-    missing = [col for col in desired_order if col not in df.columns]
-    if missing:
-        raise ValueError(f"Columns not found for reordering: {missing}")
-
-    remaining = [col for col in df.columns if col not in desired_order]
-    new_order = desired_order + remaining
-
-    return df[new_order].copy()
+    backend = _impl(df)
+    cols = _check_columns_exist(df, columns, "reordering")
+    return backend.reorder_columns(df, columns=cols)
 
 
-def drop_columns(df: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
+def drop_columns(df, columns: List[str]):
     """Drop the specified columns."""
-
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
-
-    cols_to_drop = _coerce_columns_list(columns)
-    missing = [col for col in cols_to_drop if col not in df.columns]
-    if missing:
-        raise ValueError(f"Columns not found for dropping: {missing}")
-
-    return df.drop(columns=cols_to_drop).copy()
+    backend = _impl(df)
+    cols = _check_columns_exist(df, columns, "dropping")
+    return backend.drop_columns(df, columns=cols)
 
 
-def keep_columns(df: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
+def keep_columns(df, columns: List[str]):
     """Keep only the specified columns in the provided order."""
-
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
-
-    cols_to_keep = _coerce_columns_list(columns)
-    missing = [col for col in cols_to_keep if col not in df.columns]
-    if missing:
-        raise ValueError(f"Columns not found for keeping: {missing}")
-
-    return df[cols_to_keep].copy()
+    backend = _impl(df)
+    cols = _check_columns_exist(df, columns, "keeping")
+    return backend.keep_columns(df, columns=cols)
 
 
-def promote_headers(df: pd.DataFrame, row_index: int = 0, drop_promoted_row: bool = True) -> pd.DataFrame:
+def promote_headers(df, row_index: int = 0, drop_promoted_row: bool = True):
     """Promote a specific row to become the column headers."""
-    
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
-    
-    if row_index < 0 or row_index >= len(df):
-        raise ValueError(f"row_index must be between 0 and {len(df)-1}")
-    
-    result_df = df.copy()
-    
-    # Get the row to promote as headers
-    new_headers = result_df.iloc[row_index].astype(str).tolist()
-    
-    # Set new column names
-    result_df.columns = new_headers
-    
-    # Drop the promoted row if requested
-    if drop_promoted_row:
-        result_df = result_df.drop(result_df.index[row_index]).reset_index(drop=True)
-    
-    return result_df
+    backend = _impl(df)
+    n_rows = _engine.shape(df)[0]
+    if row_index < 0 or row_index >= n_rows:
+        raise ValueError(f"row_index must be between 0 and {n_rows - 1}")
+    return backend.promote_headers(df, row_index=row_index, drop_promoted_row=drop_promoted_row)
 
 
-
-def remove_n_rows(df: pd.DataFrame, n: int, last: bool = False) -> pd.DataFrame:
+def remove_n_rows(df, n: int, last: bool = False):
     """Remove the first or last n rows."""
-
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
-
+    backend = _impl(df)
     if n < 0:
         raise ValueError("n must be a non-negative integer")
-
-    if last:
-        return df.iloc[:-n].copy()
-    else:
-        return df.iloc[n:].copy()
-        
+    return backend.remove_n_rows(df, n=n, last=last)
 
 
-def remove_empty_rows(df: pd.DataFrame, threshold: float = 0.9) -> pd.DataFrame:
-    """Remove rows that are empty based on a threshold of non-null values."""
-    
-    if not isinstance(df, pd.DataFrame):
-        raise ValueError("Input must be a pandas DataFrame")
+# ---------------------------------------------------------------------------
+# Composite and legacy operations (engine-agnostic compositions)
+# ---------------------------------------------------------------------------
 
-    thresh_count = int(threshold * df.shape[1])
-    
-    result_df = df.dropna(axis=0, thresh=thresh_count).reset_index(drop=True)
-    
-    return result_df
+def clean_all(df):
+    """Ultimate cleaning function - applies both column and row cleaning with all defaults."""
+    return clean_rows(clean_columns(df))
 
-# Legacy functions for backward compatibility
-def standardize_values(df: pd.DataFrame, columns: Optional[list[str]] = None) -> pd.DataFrame:
+
+def standardize_column_names(df):
+    """Legacy function - Use clean_columns() instead."""
+    return clean_columns(df, remove_empty=False, snake_case=True, remove_accents=False)
+
+
+def normalize_column_names(df):
+    """Legacy function - Use clean_columns() instead."""
+    return clean_columns(df, remove_empty=False, snake_case=False, remove_accents=True)
+
+
+def normalize_values(df):
+    """Legacy function - Use clean_rows() instead."""
+    return clean_rows(df, remove_empty=False, clean_text=True, remove_accents=True, snakecase=False)
+
+
+def standardize_values(df, columns: Optional[List[str]] = None):
     """Legacy function - Use clean_rows() instead."""
     return clean_rows(df, clean_text=True, remove_accents=True, snakecase=True)

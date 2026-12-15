@@ -55,15 +55,17 @@ for method_name in Broom_methods:
 
 # CLI configurations
 SUPPORTED_LANGUAGES = ['py', 'python', 'r']
-SUPPORTED_INPUT_FORMATS = ['.csv', '.xlsx', '.xls', '.json']
-SUPPORTED_OUTPUT_FORMATS = ['.csv', '.xlsx', '.json']
+SUPPORTED_INPUT_FORMATS = ['.csv', '.xlsx', '.xls', '.json', '.parquet']
+SUPPORTED_OUTPUT_FORMATS = ['.csv', '.xlsx', '.json', '.parquet']
+SUPPORTED_ENGINES = ['auto', 'pandas', 'polars']
 
 # Mapping extensions to types
 FILE_TYPE_MAPPING = {
     '.csv': 'csv',
     '.xlsx': 'excel', 
     '.xls': 'excel',
-    '.json': 'json'
+    '.json': 'json',
+    '.parquet': 'parquet'
 }
 
 # Rich console configuration

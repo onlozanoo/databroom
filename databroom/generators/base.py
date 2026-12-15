@@ -28,7 +28,8 @@ from databroom import Broom
 
 class CodeGenerator:
     def __init__(self, language):
-        self.language = language
+        # Accept 'r' as well as 'R' (the CLI passes the lowercase form)
+        self.language = 'R' if str(language).lower() == 'r' else language
         self.history = {}
         self.templates, self.templates_path = self._load_templates()
         
@@ -327,12 +328,14 @@ class CodeGenerator:
             # For unknown operations, add a comment
             return f"# TODO: Implement R equivalent for {func_name}({params})"
     
-    def export_code(self, filename):
+    def export_code(self, filename, data_filename=None, engine=None):
         """
         Export the generated code to a file.
         
         Args:
             filename (str): The name of the file to export the code to.
+            data_filename (str, optional): Data file the script should load.
+            engine (str, optional): Engine to pin in the Python script ('pandas' or 'polars').
         """
         
         templates_dir = Path(__file__).parent / "templates"
@@ -344,7 +347,9 @@ class CodeGenerator:
         
         context = {
                 "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "steps": self.generate_code()
+                "steps": self.generate_code(),
+                "filename": data_filename,
+                "engine": engine,
             }
     
         if self.language == 'python':

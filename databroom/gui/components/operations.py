@@ -4,6 +4,7 @@ Data cleaning operations component for Databroom GUI.
 
 import streamlit as st
 from databroom.core.debug_logger import debug_log
+from databroom.core.engine import is_empty
 from databroom.gui.utils.session import sync_history
 
 def render_operations():
@@ -72,7 +73,7 @@ def _render_promote_headers():
     """Render promote headers operation."""
     with st.expander("📌 Promote Headers", expanded=False):
         df = st.session_state.broom.get_df()
-        if df.empty:
+        if is_empty(df):
             st.info("Load data before promoting headers.")
             return
 
@@ -420,14 +421,14 @@ def _render_row_operations():
                 no_clean_text = st.session_state.get('no_clean_text', False)
                 no_remove_empty = st.session_state.get('no_remove_empty_rows', False)
                 
-                debug_log(f"Before operation - Sample values: {st.session_state.broom.get_df().iloc[0].to_dict() if len(st.session_state.broom.get_df()) > 0 else 'No data'}", "GUI")
+                debug_log(f"Before operation - Sample values: {st.session_state.broom.get_df().head(1).to_dict() if len(st.session_state.broom.get_df()) > 0 else 'No data'}", "GUI")
                 st.session_state.broom.clean_rows(
                     remove_empty=not no_remove_empty,
                     clean_text=not no_clean_text,
                     remove_accents=not no_remove_accents,
                     snakecase=not no_snakecase
                 )
-                debug_log(f"After operation - Sample values: {st.session_state.broom.get_df().iloc[0].to_dict() if len(st.session_state.broom.get_df()) > 0 else 'No data'}", "GUI")
+                debug_log(f"After operation - Sample values: {st.session_state.broom.get_df().head(1).to_dict() if len(st.session_state.broom.get_df()) > 0 else 'No data'}", "GUI")
                 sync_history()
                 st.session_state.cleaning_history.append("Tidied row values")
                 debug_log(f"Synced history - Total operations: {len(st.session_state.cleaning_history)}", "GUI")

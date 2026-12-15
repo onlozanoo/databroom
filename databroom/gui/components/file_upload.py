@@ -1,42 +1,63 @@
 """
 File upload component for Databroom GUI with Import Preview.
 """
-import streamlit as st
+import warnings
+from pathlib import Path
+
 import pandas as pd
+import streamlit as st
+
+from databroom.core import engine as eng
+from databroom.core import file_io
 from databroom.core.broom import Broom
 from databroom.core.debug_logger import debug_log
 from databroom.gui.utils.session import sync_history
 
+ENGINE_OPTIONS = {
+    "Auto (by file size)": eng.AUTO,
+    "pandas": eng.PANDAS,
+    "polars": eng.POLARS,
+}
+PREVIEW_ROWS = 50
+
+
 def render_file_upload():
     """Render the file upload section in the sidebar with preview logic."""
     st.header("📁 Data Upload")
-    
+
     # 1. File Uploader Widget
     uploaded_file = st.file_uploader(
         "Choose a file",
-        type=['csv', 'xlsx', 'xls', 'json'],
-        help="Upload CSV, Excel, or JSON files"
+        type=['csv', 'xlsx', 'xls', 'json', 'parquet'],
+        help="Upload CSV, Excel, JSON or Parquet files. Files of 50 MB or more are processed with polars "
+             "automatically. Uploads are held in memory; start the GUI with `databroom gui --max-upload-mb N` "
+             "to change the size limit."
     )
-    
+
     # 2. Handle File State
     if uploaded_file is not None:
         # Check for new file
         if _is_new_file(uploaded_file):
             _initialize_import_state(uploaded_file)
-        
+
         # 3. Render Preview/Config OR Success State
         if st.session_state.get('show_preview', False):
             _render_preview_screen(uploaded_file)
         else:
             # File loaded and accepted
             if st.session_state.broom:
+                df = st.session_state.broom.get_df()
                 st.success(f"✅ Loaded: {uploaded_file.name}")
-                st.info(f"{st.session_state.broom.get_df().shape[0]} rows × {st.session_state.broom.get_df().shape[1]} cols")
-                
+                st.info(f"{df.shape[0]:,} rows × {df.shape[1]:,} cols")
+                _render_engine_badge()
+                _render_fallback_notice(uploaded_file.name)
+
                 # Option to reload config
                 if st.button("🔄 Re-configure Import"):
                     st.session_state['show_preview'] = True
                     st.rerun()
+
+                _render_parquet_conversion(uploaded_file.name)
 
 def _is_new_file(uploaded_file):
     """Check if the uploaded file is different from the current one."""
@@ -48,98 +69,119 @@ def _initialize_import_state(uploaded_file):
     debug_log(f"Initializing import state for {uploaded_file.name}", "GUI")
     st.session_state['uploaded_file_name'] = uploaded_file.name
     st.session_state['show_preview'] = True
-    
+
     # Reset broom to avoid carrying over old data
     st.session_state.broom = None
-    
+    st.session_state['parquet_export'] = None
+
     # Default params based on extension
     params = {}
     if uploaded_file.name.lower().endswith('.csv'):
         params = {'sep': ',', 'encoding': 'utf-8', 'header': 0}
     elif uploaded_file.name.lower().endswith(('.xlsx', '.xls')):
         params = {'header': 0}
-    
+
     st.session_state['import_params'] = params
+    st.session_state['import_engine'] = eng.AUTO
 
 def _render_preview_screen(uploaded_file):
     """Render the configuration options and data preview."""
     st.markdown("---")
     st.subheader("⚙️ Import Settings")
-    
+
     # render options based on file type
     params = st.session_state.get('import_params', {})
-    
+
     if uploaded_file.name.lower().endswith('.csv'):
         params = _render_csv_options(params)
     elif uploaded_file.name.lower().endswith(('.xlsx', '.xls')):
         params = _render_excel_options(params, uploaded_file)
-        
+
     st.session_state['import_params'] = params
-    
+
+    engine_choice = _render_engine_options(uploaded_file)
+
     # Preview Data
-    st.markdown("### 👁️ Data Preview (First 50 rows)")
+    st.markdown(f"### 👁️ Data Preview (First {PREVIEW_ROWS} rows)")
     try:
         # CRITICAL: Reset file pointer before reading
         uploaded_file.seek(0)
-        
-        # Determine strict kwargs for preview (avoid reading whole file)
+
+        # Only read the first rows for the preview. pandas streams just those rows from
+        # CSV/Excel, while polars would copy the whole upload first (slow for GB files).
+        # Parquet previews use polars, which reads only the first row group.
+        # The chosen engine is applied when the data is loaded.
         preview_kwargs = params.copy()
-        if uploaded_file.name.lower().endswith('.csv'):
-            preview_kwargs['nrows'] = 50
-        elif uploaded_file.name.lower().endswith(('.xlsx', '.xls')):
-            preview_kwargs['nrows'] = 50
-            
-        # Use Broom to read file (it handles various formats via pandas)
-        # Note: Broom.from_file creates a Broom instance. We just want the DF for preview.
-        # But for robustness, we use Broom factory, then extract DF.
-        
-        # We need to handle 'nrows' which passed to read_csv/excel.
-        # Broom.from_file passes kwargs to pandas read functions.
-        preview_broom = Broom.from_file(uploaded_file, **preview_kwargs)
-        st.dataframe(preview_broom.get_df())
-        
+        name = uploaded_file.name.lower()
+        preview_engine = eng.POLARS if name.endswith('.parquet') else eng.PANDAS
+        if not name.endswith('.json'):  # pandas can't limit rows of a JSON array
+            preview_kwargs['nrows'] = PREVIEW_ROWS
+
+        preview_broom = Broom.from_file(uploaded_file, engine=preview_engine, **preview_kwargs)
+        st.dataframe(eng.to_pandas(eng.head(preview_broom.get_df(), PREVIEW_ROWS)))
+
         # Load Button
         if st.button("✅ Load Data", type="primary", use_container_width=True):
-            _finalize_load(uploaded_file, params)
-            
+            _finalize_load(uploaded_file, params, engine_choice)
+
     except Exception as e:
         st.error(f"❌ Error generating preview: {e}")
         st.caption("Tip: Try changing the Separator or Encoding options above.")
+
+def _render_engine_options(uploaded_file):
+    """Show the detected file size, the engine Auto would pick, and an override."""
+    # Cache per upload: sizing a Parquet upload reads a sample of it
+    cache_key = (uploaded_file.name, getattr(uploaded_file, 'size', None))
+    cached = st.session_state.get('engine_estimate')
+    if not cached or cached[0] != cache_key:
+        cached = (cache_key, eng.select_engine(uploaded_file, eng.AUTO))
+        st.session_state['engine_estimate'] = cached
+    auto_engine, reason, size_bytes = cached[1]
+    st.caption(f"📏 {eng.format_size(size_bytes)} → Auto picks **{auto_engine}** ({reason})")
+
+    labels = list(ENGINE_OPTIONS.keys())
+    current = st.session_state.get('import_engine', eng.AUTO)
+    current_label = next((label for label, value in ENGINE_OPTIONS.items() if value == current), labels[0])
+    label = st.selectbox(
+        "Engine",
+        options=labels,
+        index=labels.index(current_label),
+        help="pandas is used for small files and polars for large ones (≥ 50 MB). "
+             "Override it here if you need a specific engine.",
+        key='import_engine_select'
+    )
+    st.session_state['import_engine'] = ENGINE_OPTIONS[label]
+    return ENGINE_OPTIONS[label]
 
 def _render_csv_options(params):
     """Render CSV specific options."""
     col1, col2 = st.columns(2)
     with col1:
         sep = st.selectbox(
-            "Separator", 
-            options=[',', ';', '\t', '|'], 
+            "Separator",
+            options=[',', ';', '\t', '|'],
             index=[',', ';', '\t', '|'].index(params.get('sep', ',')),
             key='csv_sep'
         )
     with col2:
         encoding = st.selectbox(
-            "Encoding", 
-            options=['utf-8', 'latin-1', 'cp1252'], 
+            "Encoding",
+            options=['utf-8', 'latin-1', 'cp1252'],
             index=['utf-8', 'latin-1', 'cp1252'].index(params.get('encoding', 'utf-8')),
             key='csv_encoding'
         )
-    
+
     params['sep'] = sep
     params['encoding'] = encoding
     return params
 
 def _render_excel_options(params, uploaded_file):
     """Render Excel specific options."""
-    # For Excel, we might want to select sheets.
-    # This requires reading the file once to get sheet names, which might be slow for huge files.
-    # For now, we'll stick to simple header config or sheet_name text input if needed.
-    # To properly implement sheet selection, we'd need to pd.ExcelFile(uploaded_file).sheet_names
-    
     try:
         uploaded_file.seek(0)
         xl = pd.ExcelFile(uploaded_file)
         sheet_names = xl.sheet_names
-        
+
         sheet = st.selectbox(
             "Sheet",
             options=sheet_names,
@@ -150,26 +192,107 @@ def _render_excel_options(params, uploaded_file):
     except Exception:
         # Fallback if ExcelFile fails (though preview will likely fail too)
         pass
-        
+
     return params
 
-def _finalize_load(uploaded_file, params):
+def _finalize_load(uploaded_file, params, engine_choice=eng.AUTO):
     """Finalize the data loading process."""
     try:
-        debug_log("Finalizing data load...", "GUI")
+        debug_log(f"Finalizing data load (engine={engine_choice})...", "GUI")
         uploaded_file.seek(0)
-        
-        broom = Broom.from_file(uploaded_file, **params)
-        
+
+        with warnings.catch_warnings():
+            # The GUI shows its own notice for the Parquet bridge
+            warnings.simplefilter("ignore", file_io.DatabroomFallbackWarning)
+            broom = Broom.from_file(uploaded_file, engine=engine_choice, **params)
+
         st.session_state.broom = broom
-        st.session_state.original_df = broom.get_df().copy()
+        st.session_state.original_df = eng.copy_df(broom.get_df())
+        st.session_state.engine_choice = engine_choice
         st.session_state.show_preview = False
-        
+        st.session_state['parquet_export'] = None
+        st.session_state['prepared_downloads'] = None
+
         sync_history()
         st.session_state.cleaning_history = [] # Reset history on new load
-        
+
         st.success("Data loaded successfully!")
         st.rerun()
-        
+
     except Exception as e:
         st.error(f"Error loading final data: {e}")
+
+def _render_engine_badge():
+    """Show the engine in use and why it was chosen."""
+    broom = st.session_state.broom
+    report = broom.load_report
+    detail = f" · {report.size_label} · {report.reason}" if report else ""
+    st.caption(f"⚙️ Engine: **{broom.engine}**{detail}")
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def _read_file_bytes(path: str) -> bytes:
+    return Path(path).read_bytes()
+
+def _render_fallback_notice(file_name: str):
+    """Explain the Parquet bridge and offer the temporary Parquet for download."""
+    report = st.session_state.broom.load_report
+    if report is None or not report.fallback_used:
+        return
+
+    st.warning(
+        "⚠️ **Polars couldn't read this file directly**, so it was read with pandas and "
+        "converted to a temporary Parquet file. Processing continues on polars.\n\n"
+        f"Reason: `{report.fallback_reason}`\n\n"
+        "💡 Save the Parquet below and upload it next time: it loads much faster."
+    )
+    temp_path = report.temp_parquet_path
+    if temp_path and Path(temp_path).exists():
+        st.download_button(
+            "💾 Save this Parquet",
+            data=_read_file_bytes(temp_path),
+            file_name=f"{Path(file_name).stem}.parquet",
+            mime="application/octet-stream",
+            use_container_width=True,
+            key="download_bridge_parquet",
+        )
+
+def _render_parquet_conversion(file_name: str):
+    """Convert the original or the cleaned data to Parquet and offer it for download."""
+    with st.expander("📦 Convert to Parquet", expanded=False):
+        st.caption("Parquet files are smaller and load much faster. Download one to reuse it next time.")
+        choice = st.radio(
+            "Data to convert",
+            options=["Original file", "Current (cleaned) data"],
+            key="parquet_source_choice",
+            horizontal=True,
+        )
+        history_len = len(st.session_state.broom.get_history())
+        export_key = (choice, history_len)
+
+        if st.button("📦 Convert to Parquet", use_container_width=True, key="convert_parquet_btn"):
+            df = st.session_state.original_df if choice == "Original file" else st.session_state.broom.get_df()
+            if df is None:
+                df = st.session_state.broom.pipeline.df_original
+            with st.spinner("Converting to Parquet..."):
+                try:
+                    data = file_io.to_parquet_bytes(df)
+                    suffix = "" if choice == "Original file" else "_cleaned"
+                    st.session_state['parquet_export'] = {
+                        'key': export_key,
+                        'data': data,
+                        'name': f"{Path(file_name).stem}{suffix}.parquet",
+                    }
+                except Exception as e:
+                    st.error(f"Error converting to Parquet: {e}")
+
+        export = st.session_state.get('parquet_export')
+        if export and export['key'] == export_key:
+            st.caption(f"Ready: {export['name']} ({eng.format_size(len(export['data']))})")
+            st.download_button(
+                "📥 Download Parquet",
+                data=export['data'],
+                file_name=export['name'],
+                mime="application/octet-stream",
+                use_container_width=True,
+                key="download_converted_parquet",
+            )

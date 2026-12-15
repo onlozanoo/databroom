@@ -7,7 +7,7 @@ The main decorator captures metadata about DataFrame transformations for reprodu
 
 from datetime import datetime
 from databroom.core.debug_logger import debug_log
-import pandas as pd
+from databroom.core.engine import is_dataframe, percent_missing
 
 
 def CleaningCommand(function=None, history_list=None):
@@ -39,7 +39,7 @@ def CleaningCommand(function=None, history_list=None):
     
     Note:
         - Automatically detects DataFrame in first argument
-        - Only captures state if input/output are pandas DataFrames
+        - Only captures state if input/output are pandas or polars DataFrames
         - Thread-safe for individual function calls
     """
     def decorator(func):
@@ -52,14 +52,14 @@ def CleaningCommand(function=None, history_list=None):
             
             # Attempt to detect DataFrame from first argument
             input_df = None
-            if args and isinstance(args[0], pd.DataFrame):
+            if args and is_dataframe(args[0]):
                 input_df = args[0]
                 debug_log(f"Input DataFrame detected - Shape: {input_df.shape}", "HISTORY")
                 
                 # Capture comprehensive state before operation
                 df_state["shape_before"] = input_df.shape
                 df_state["columns_before"] = list(input_df.columns)
-                df_state["percent_missing_before"] = input_df.isnull().mean().mean() * 100
+                df_state["percent_missing_before"] = percent_missing(input_df)
                 debug_log(f"Before operation - Missing %: {df_state['percent_missing_before']:.2f}%", "HISTORY")
             
             # Execute the original cleaning function
@@ -68,10 +68,10 @@ def CleaningCommand(function=None, history_list=None):
             debug_log(f"Function {func.__name__} executed successfully", "HISTORY")
             
             # Capture state after operation if result is also a DataFrame
-            if isinstance(results, pd.DataFrame):
+            if is_dataframe(results):
                 df_state["shape_after"] = results.shape
                 df_state["columns_after"] = list(results.columns)
-                df_state["percent_missing_after"] = results.isnull().mean().mean() * 100
+                df_state["percent_missing_after"] = percent_missing(results)
                 debug_log(f"Output DataFrame - Shape: {df_state['shape_after']}", "HISTORY")
                 debug_log(f"After operation - Missing %: {df_state['percent_missing_after']:.2f}%", "HISTORY")
             

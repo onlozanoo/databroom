@@ -8,7 +8,11 @@ from .operations import OperationApplier, parse_operation_flags_and_params
 from .utils import (
     validate_input_file, 
     validate_output_file,
+    validate_engine,
     load_dataframe,
+    show_engine_info,
+    show_fallback_notice,
+    save_input_as_parquet,
     save_dataframe,
     generate_and_save_code,
     show_dataframe_info,
@@ -32,6 +36,16 @@ def clean_command(
                                                         help=r"[bold blue]\[OUTPUT][/bold blue] Path to save the cleaning pipeline as JSON for reuse. This allows you to save the sequence of operations applied to your data, which can be loaded and executed later using the 'run' command.")] = None,
 
 
+
+    # Engine Options
+    engine: Annotated[str, typer.Option("--engine", "-e",
+                                       help=r"[bold magenta]\[ENGINE][/bold magenta] DataFrame engine: [green]auto[/green] (pick from file size), [green]pandas[/green] or [green]polars[/green]")] = "auto",
+    polars_threshold_mb: Annotated[Optional[float], typer.Option("--polars-threshold-mb",
+                                                                help=r"[bold magenta]\[ENGINE][/bold magenta] File size (MB) from which auto mode uses polars [dim]default: 50[/dim]")] = None,
+    save_parquet: Annotated[bool, typer.Option("--save-parquet",
+                                              help=r"[bold magenta]\[ENGINE][/bold magenta] Also save the input data as Parquet for faster future loads")] = False,
+    parquet_path: Annotated[Optional[str], typer.Option("--parquet-path",
+                                                       help=r"[bold magenta]\[ENGINE][/bold magenta] Where --save-parquet writes [dim]default: input name with .parquet[/dim]")] = None,
     # Behavior Options
     verbose: Annotated[bool, typer.Option("--verbose", "-v",
                                          help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show detailed processing information")] = False,
@@ -142,6 +156,9 @@ def clean_command(
     if not validate_input_file(input_file):
         raise typer.Exit(1)
 
+    if not validate_engine(engine):
+        raise typer.Exit(1)
+
     if output_file and not validate_output_file(output_file):
         raise typer.Exit(1)
 
@@ -153,9 +170,17 @@ def clean_command(
     if verbose:
         console.print(f"Loading data from: {input_file}")
 
-    janitor = load_dataframe(input_file)
+    janitor = load_dataframe(input_file, engine=engine, polars_threshold_mb=polars_threshold_mb)
     if janitor is None:
         raise typer.Exit(1)
+
+    if (verbose or show_info) and not quiet:
+        show_engine_info(janitor)
+    # Always shown (even with --quiet): the user should know a temp Parquet was created
+    show_fallback_notice(janitor, input_file)
+
+    if save_parquet:
+        save_input_as_parquet(janitor, input_file, parquet_path)
 
     # Show initial info if requested
     if show_info and not quiet:
@@ -234,7 +259,8 @@ def clean_command(
     if not operations_applied and not quiet:
         console.print(MESSAGES['no_operations'], style="yellow")
 
-    # Mostrar info final si se solicita
+    success = True
+
     # Save pipeline if requested
     if pipeline_file:
         if verbose:
@@ -251,12 +277,8 @@ def clean_command(
             console.print(f"Failed to save pipeline to: {pipeline_file}", style="red")
             success = False
 
-    # Save results
     if show_info and not quiet:
         show_dataframe_info(janitor.get_df(), "Cleaned DataFrame")
-
-    # Save results
-    success = True
 
     # Save cleaned data
     if output_file:
@@ -265,7 +287,7 @@ def clean_command(
 
     # Generate and save code
     if output_code and operations_applied:
-        if not generate_and_save_code(janitor, output_code, lang):
+        if not generate_and_save_code(janitor, output_code, lang, data_file=input_file):
             success = False
 
     # Show summary
@@ -299,6 +321,16 @@ def run_command(
     lang: Annotated[str, typer.Option("--lang", "-l",
                                      help=r"[bold blue]\[OUTPUT][/bold blue] Code generation language ([green]py, python, r[/green])")] = "py",
 
+
+    # Engine Options
+    engine: Annotated[str, typer.Option("--engine", "-e",
+                                       help=r"[bold magenta]\[ENGINE][/bold magenta] DataFrame engine: [green]auto[/green] (pick from file size), [green]pandas[/green] or [green]polars[/green]")] = "auto",
+    polars_threshold_mb: Annotated[Optional[float], typer.Option("--polars-threshold-mb",
+                                                                help=r"[bold magenta]\[ENGINE][/bold magenta] File size (MB) from which auto mode uses polars [dim]default: 50[/dim]")] = None,
+    save_parquet: Annotated[bool, typer.Option("--save-parquet",
+                                              help=r"[bold magenta]\[ENGINE][/bold magenta] Also save the input data as Parquet for faster future loads")] = False,
+    parquet_path: Annotated[Optional[str], typer.Option("--parquet-path",
+                                                       help=r"[bold magenta]\[ENGINE][/bold magenta] Where --save-parquet writes [dim]default: input name with .parquet[/dim]")] = None,
     # Behavior Options
     verbose: Annotated[bool, typer.Option("--verbose", "-v",
                                          help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show detailed processing information")] = False,
@@ -328,6 +360,9 @@ def run_command(
     if not validate_input_file(input_file):
         raise typer.Exit(1)
 
+    if not validate_engine(engine):
+        raise typer.Exit(1)
+
     # Validate pipeline file
     if not validate_input_file(pipeline_file):
         raise typer.Exit(1)
@@ -343,9 +378,17 @@ def run_command(
     if verbose:
         console.print(f"Loading data from: {input_file}")
 
-    janitor = load_dataframe(input_file)
+    janitor = load_dataframe(input_file, engine=engine, polars_threshold_mb=polars_threshold_mb)
     if janitor is None:
         raise typer.Exit(1)
+
+    if (verbose or show_info) and not quiet:
+        show_engine_info(janitor)
+    # Always shown (even with --quiet): the user should know a temp Parquet was created
+    show_fallback_notice(janitor, input_file)
+
+    if save_parquet:
+        save_input_as_parquet(janitor, input_file, parquet_path)
 
     # Show initial info if requested
     if show_info and not quiet:
@@ -394,7 +437,7 @@ def run_command(
 
     # Generate and save code
     if output_code and operations_applied:
-        if not generate_and_save_code(janitor, output_code, lang):
+        if not generate_and_save_code(janitor, output_code, lang, data_file=input_file):
             success = False
 
     # Show summary
@@ -409,6 +452,63 @@ def run_command(
             console.print("Processing completed (no output files specified)", style="green")
 
     # Exit code
+    raise typer.Exit(0 if success else 1)
+
+
+def convert_command(
+    input_file: Annotated[str, typer.Argument(help="[bold cyan]Input file path[/bold cyan] ([green]CSV, Excel, JSON, Parquet[/green])")],
+    output_file: Annotated[Optional[str], typer.Option("--output-file", "-o",
+                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output .parquet path [dim]default: input name with .parquet[/dim]")] = None,
+    compression: Annotated[str, typer.Option("--compression",
+                                            help=r"[bold blue]\[OUTPUT][/bold blue] Parquet compression ([green]zstd, snappy, gzip, lz4, brotli, none[/green])")] = "zstd",
+    engine: Annotated[str, typer.Option("--engine", "-e",
+                                       help=r"[bold magenta]\[ENGINE][/bold magenta] [green]auto[/green], [green]pandas[/green] or [green]polars[/green] (polars streams large CSVs)")] = "auto",
+    polars_threshold_mb: Annotated[Optional[float], typer.Option("--polars-threshold-mb",
+                                                                help=r"[bold magenta]\[ENGINE][/bold magenta] File size (MB) from which auto mode uses polars [dim]default: 50[/dim]")] = None,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q",
+                                       help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Suppress non-essential output")] = False,
+):
+    """
+    [bold]Convert a data file to Parquet[/bold] for much faster future loads.
+
+    Parquet is columnar and compressed: it is usually several times smaller than
+    CSV/JSON and loads in a fraction of the time. Large CSVs are streamed with
+    polars, so they don't need to fit in memory.
+    """
+    from databroom.core import file_io
+    from databroom.core.engine import format_size
+
+    if not validate_input_file(input_file):
+        raise typer.Exit(1)
+    if not validate_engine(engine):
+        raise typer.Exit(1)
+    if compression.lower() not in file_io.PARQUET_COMPRESSIONS:
+        console.print(f"Unsupported compression: {compression}. Use one of: {', '.join(file_io.PARQUET_COMPRESSIONS)}", style="red")
+        raise typer.Exit(1)
+
+    try:
+        if not quiet:
+            console.print(f"Converting [cyan]{input_file}[/cyan] to Parquet...")
+        output = file_io.convert_to_parquet(
+            input_file,
+            output_file,
+            engine=engine,
+            compression=compression,
+            threshold_mb=polars_threshold_mb,
+        )
+    except Exception as e:
+        console.print(f"Error converting file: {e}", style="red")
+        raise typer.Exit(1)
+
+    if not quiet:
+        import os
+        size_in = os.path.getsize(input_file)
+        size_out = os.path.getsize(output)
+        ratio = f" ({size_out / size_in:.0%} of the original)" if size_in else ""
+        console.print(f"Parquet saved to: [green]{output}[/green]")
+        console.print(f"Size: {format_size(size_in)} -> {format_size(size_out)}{ratio}", style="blue")
+        console.print(f"Load it next time with: [green]databroom clean[/green] [cyan]{output}[/cyan] ...", style="dim")
+    raise typer.Exit(0)
 
 
 # Additional command to show available operations
@@ -443,6 +543,7 @@ def list_operations():
     output_options.add_row("[green]--output-file, -o[/green]", "Save cleaned DataFrame")
     output_options.add_row("[green]--output-code, -c[/green]", "Generate executable code")
     output_options.add_row("[green]--lang, -l[/green]", "Code language ([cyan]py, r[/cyan])")
+    output_options.add_row("[green]--save-parquet[/green]", "Also save the input as Parquet")
     
     behavior_options = Table(title=r"[bold yellow]\[BEHAVIOR] Options[/bold yellow]", show_header=True, border_style="yellow")
     behavior_options.add_column("[bold]Flag[/bold]", style="green")
@@ -450,6 +551,8 @@ def list_operations():
     behavior_options.add_row("[green]--verbose, -v[/green]", "Show detailed information")
     behavior_options.add_row("[green]--quiet, -q[/green]", "Suppress output")
     behavior_options.add_row("[green]--info[/green]", "Show DataFrame statistics")
+    behavior_options.add_row("[green]--engine, -e[/green]", "auto / pandas / polars")
+    behavior_options.add_row("[green]--polars-threshold-mb[/green]", "Auto switch size (default 50)")
     
     params_options = Table(title=r"[bold red]\[PARAMS] Options[/bold red]", show_header=True, border_style="red")
     params_options.add_column("[bold]Flag[/bold]", style="green")
@@ -477,6 +580,9 @@ def list_operations():
     console.print("  [green]databroom clean[/green] [cyan]dataset.json[/cyan] [blue]--clean-rows[/blue] [red]--empty-threshold 0.7 --no-snakecase[/red] \\")
     console.print("                    [blue]--output-code analysis.R --lang r[/blue]")
     console.print()
+    console.print("  [dim]# Convert a file to Parquet for faster future loads[/dim]")
+    console.print("  [green]databroom convert[/green] [cyan]big_data.csv[/cyan] [blue]-o big_data.parquet[/blue]")
+    console.print()
     console.print("[bold green]Tip:[/bold green] Use [yellow]--help[/yellow] on any command for detailed examples and documentation!")
 
 # Function for testing and debugging
@@ -492,7 +598,9 @@ def show_available_operations():
 def gui_command(
     port: Annotated[Optional[int], typer.Option("--port", "-p", help="Port number for Streamlit server (default: 8501)")] = None,
     no_browser: Annotated[bool, typer.Option("--no-browser", help="Don't automatically open browser")] = False,
-    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show detailed server output")] = False
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show detailed server output")] = False,
+    max_upload_mb: Annotated[Optional[int], typer.Option("--max-upload-mb",
+                                                         help="Largest file the GUI accepts, in MB (default: 10240 = 10 GB, env DATABROOM_MAX_UPLOAD_MB). Streamlit's own default is 200 MB.")] = None
 ):
     """
     [bold magenta]Launch Streamlit GUI[/bold magenta] for interactive data cleaning.
@@ -500,7 +608,8 @@ def gui_command(
     The GUI provides a user-friendly interface where you can:
     
     [bold cyan]Features:[/bold cyan]
-    • [green]Drag & drop file upload[/green] (CSV, Excel, JSON)
+    • [green]Drag & drop file upload[/green] (CSV, Excel, JSON, Parquet)
+    • [magenta]Automatic pandas/polars engine[/magenta] based on file size
     • [blue]Live preview[/blue] of cleaning operations
     • [yellow]Interactive parameter tuning[/yellow] with sliders and inputs  
     • [magenta]Real-time code generation[/magenta] (Python/R)
@@ -536,21 +645,31 @@ def gui_command(
         
         [dim]# Show detailed server logs[/dim]
         [green]databroom gui[/green] [yellow]--verbose[/yellow]
+        
+        [dim]# Accept files up to 20 GB (default 10 GB; Streamlit's own default is 200 MB)[/dim]
+        [green]databroom gui[/green] [blue]--max-upload-mb 20480[/blue]
     """
     import subprocess
     import sys
     import os
     from pathlib import Path
     
-    # Configure port
-    server_port = port or 8501
+    from databroom.gui.launcher import DEFAULT_PORT, get_max_upload_mb, streamlit_command
+
+    # Configure port and upload limit
+    server_port = port or DEFAULT_PORT
+    try:
+        upload_limit_mb = get_max_upload_mb(max_upload_mb)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
     
     console.print("[bold magenta]Launching Databroom GUI...[/bold magenta]")
     
     # Find the GUI file path
     try:
         # Buscar el archivo de la GUI
-        gui_path = Path(__file__).parent.parent / "gui" / "app.py"
+        from databroom.gui.launcher import APP_PATH as gui_path
         
         if not gui_path.exists():
             console.print("[red]GUI file not found![/red]")
@@ -564,16 +683,11 @@ def gui_command(
             console.print("[dim]Browser auto-open disabled. Navigate manually to the URL below.[/dim]")
         
         console.print(f"[yellow]URL:[/yellow] [link]http://localhost:{server_port}[/link]")
+        console.print(f"[yellow]Upload limit:[/yellow] {upload_limit_mb:,} MB per file [dim](--max-upload-mb to change; uploads are held in RAM)[/dim]")
         console.print("[yellow]Tip:[/yellow] Use [bold]Ctrl+C[/bold] to stop the GUI server\n")
-        
-        # Configure Streamlit arguments
-        streamlit_args = [
-            sys.executable, "-m", "streamlit", "run", str(gui_path),
-            "--server.port", str(server_port),
-            "--server.headless", str(no_browser).lower(),
-            "--server.runOnSave", "true",
-            "--browser.gatherUsageStats", "false"
-        ]
+
+        # Configure Streamlit arguments (includes --server.maxUploadSize)
+        streamlit_args = streamlit_command(server_port, headless=no_browser, max_upload_mb=upload_limit_mb)
         
         # Execute Streamlit
         try:

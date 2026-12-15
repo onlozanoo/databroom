@@ -14,8 +14,15 @@ try:
 except ImportError:
     ProfileReport = None
 
+from databroom.core import engine as eng
+from databroom.core import file_io
 from databroom.core.debug_logger import debug_log
 from databroom.generators.base import CodeGenerator
+
+DISPLAY_ROWS = 1000
+PROFILING_MAX_ROWS = 100_000
+# Above this in-memory size, download files are built on request instead of on every rerun
+EAGER_DOWNLOAD_MAX_BYTES = 50 * 1024 ** 2
 
 def _format_operation_summary(operation) -> str:
     """Format a history operation entry into a human-readable summary.
@@ -103,32 +110,77 @@ def render_data_tabs():
 
 def _render_current_data_tab():
     """Render the current DataFrame display tab."""
-    st.subheader("Current DataFrame")
-    current_df = st.session_state.broom.get_df()
+    broom = st.session_state.broom
+    current_df = broom.get_df()
+    n_rows, n_cols = eng.shape(current_df)
+
+    title_col, engine_col = st.columns([4, 1])
+    with title_col:
+        st.subheader("Current DataFrame")
+    with engine_col:
+        st.markdown(f"⚙️ Engine: **{broom.engine}**")
     
     # Show basic stats
     col1, col2, col3, col4 = st.columns(4)
     with col1:
-        st.metric("Rows", current_df.shape[0])
+        st.metric("Rows", f"{n_rows:,}")
     with col2:
-        st.metric("Columns", current_df.shape[1])
+        st.metric("Columns", n_cols)
     with col3:
-        st.metric("Missing %", f"{current_df.isnull().mean().mean()*100:.1f}%")
+        st.metric("Missing %", f"{eng.percent_missing(current_df):.1f}%")
     with col4:
-        st.metric("Memory Usage", f"{current_df.memory_usage(deep=True).sum()/1024:.1f} KB")
+        st.metric("Memory Usage", eng.format_size(eng.memory_bytes(current_df)))
     
-    # Display DataFrame
-    st.dataframe(current_df, use_container_width=True, height=400)
+    # Display DataFrame (capped so large data stays responsive)
+    st.dataframe(eng.to_pandas(eng.head(current_df, DISPLAY_ROWS)), use_container_width=True, height=400)
+    if n_rows > DISPLAY_ROWS:
+        st.caption(f"Showing the first {DISPLAY_ROWS:,} of {n_rows:,} rows. Downloads include every row.")
     
     # Download cleaned data
     if len(st.session_state.cleaning_history) > 0:
-        csv = current_df.to_csv(index=False)
-        st.download_button(
-            label="📥 Download Cleaned CSV",
-            data=csv,
-            file_name="cleaned_data.csv",
-            mime="text/csv"
-        )
+        _render_cleaned_downloads(current_df)
+
+def _render_cleaned_downloads(current_df):
+    """CSV/Parquet downloads of the cleaned data.
+
+    Small data: the buttons are ready immediately. Large data: serializing on every
+    rerun would freeze the app, so the files are built only when asked for and
+    cached until the data changes.
+    """
+    formats = {
+        "CSV": (file_io.to_csv_bytes, "cleaned_data.csv", "text/csv"),
+        "Parquet": (file_io.to_parquet_bytes, "cleaned_data.parquet", "application/octet-stream"),
+    }
+    eager = eng.memory_bytes(current_df) <= EAGER_DOWNLOAD_MAX_BYTES
+    # Every operation / step back / reset produces a new DataFrame object
+    version = (len(st.session_state.broom.get_history()), id(current_df))
+    prepared = st.session_state.get('prepared_downloads') or {}
+
+    columns = st.columns(len(formats))
+    for column, (label, (serialize, file_name, mime)) in zip(columns, formats.items()):
+        with column:
+            cached = prepared.get(label)
+            if eager:
+                data = serialize(current_df)
+            elif cached and cached[0] == version:
+                data = cached[1]
+            else:
+                if st.button(f"⚙️ Prepare {label} download", use_container_width=True, key=f"prepare_{label}"):
+                    with st.spinner(f"Building {label} file..."):
+                        prepared[label] = (version, serialize(current_df))
+                        st.session_state['prepared_downloads'] = prepared
+                    st.rerun()
+                continue
+            st.download_button(
+                label=f"📥 Download Cleaned {label}",
+                data=data,
+                file_name=file_name,
+                mime=mime,
+                use_container_width=True,
+                key=f"download_cleaned_{label}",
+            )
+    if not eager:
+        st.caption("Large dataset: download files are built on request.")
 
 def _render_history_tab():
     """Render the cleaning history tab."""
@@ -295,7 +347,11 @@ def _render_data_info_tab():
             if st.button("Generate Data Info", type="primary"):
                 with st.spinner("Generating... This may take a minute for large datasets."):
                     try:
-                        pr = ProfileReport(current_df, explorative=True,
+                        profile_df = eng.to_pandas(current_df)
+                        if len(profile_df) > PROFILING_MAX_ROWS:
+                            st.warning(f"Large dataset: the report uses a random sample of {PROFILING_MAX_ROWS:,} rows.")
+                            profile_df = profile_df.sample(PROFILING_MAX_ROWS, random_state=42)
+                        pr = ProfileReport(profile_df, explorative=True,
                         )#minimal=True)
                         
                         pr.config.html.navbar_show=False
@@ -315,7 +371,7 @@ def _render_export_code_tab():
         # Language selection dropdown
         selected_language = st.selectbox(
             "Select programming language:",
-            options=["Python/Pandas", "R/Tidyverse"],
+            options=["Python (Databroom)", "R/Tidyverse"],
             index=0,
             help="Choose the programming language for code generation",
             on_change=lambda: setattr(st.session_state, 'last_interaction', 'language_select')
@@ -360,7 +416,7 @@ def _render_export_code_tab():
 
 def _get_code_generation_info(selected_language):
     """Get code generation configuration based on selected language."""
-    if selected_language == "Python/Pandas":
+    if selected_language.startswith("Python"):
         debug_log("Generating Python code preview", "GUI")
         return {
             'language': 'python',
@@ -394,10 +450,13 @@ def _generate_full_script(code_info, code):
         st.info("💡 Note: R script uses CSV format. Convert Excel file to CSV for best compatibility.")
         filename = filename_for_r
     
+    engine_choice = st.session_state.get('engine_choice', 'auto')
     context = {
         "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "steps": code,
-        "filename": filename
+        "filename": filename,
+        # Pin the engine in the script only when the user forced one
+        "engine": engine_choice if engine_choice != 'auto' else None,
     }
     
     return template.render(context)
