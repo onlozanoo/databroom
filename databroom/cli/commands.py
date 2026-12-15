@@ -1,7 +1,7 @@
 # databroom/cli/commands.py
 
 import typer
-from typing import Optional, Dict, Any, Annotated
+from typing import Optional, Dict, Any, Annotated, List
 from rich.console import Console
 from .config import CLEANING_OPERATIONS, MESSAGES
 from .operations import OperationApplier, parse_operation_flags_and_params
@@ -16,7 +16,9 @@ from .utils import (
     save_dataframe,
     generate_and_save_code,
     show_dataframe_info,
-    show_processing_summary
+    show_processing_summary,
+    apply_steps,
+    register_datasets,
 )
 
 console = Console()
@@ -31,7 +33,9 @@ def clean_command(
     output_code: Annotated[Optional[str], typer.Option("--output-code", "-c",
                                                       help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for generated code")] = None,
     lang: Annotated[str, typer.Option("--lang", "-l",
-                                     help=r"[bold blue]\[OUTPUT][/bold blue] Code generation language ([green]py, python, r[/green])")] = "py",
+                                     help=r"[bold blue]\[OUTPUT][/bold blue] Code language: [green]py[/green] (Databroom), [green]pandas[/green], [green]polars[/green], [green]r[/green], [green]sql[/green] (SQL Server)")] = "py",
+    allow_partial_code: Annotated[bool, typer.Option("--allow-partial-code",
+                                                     help=r"[bold blue]\[OUTPUT][/bold blue] Write the script even if some steps cannot be translated (an explicit stop is inserted at those steps)")] = False,
     pipeline_file: Annotated[Optional[str], typer.Option("--pipeline-file",
                                                         help=r"[bold blue]\[OUTPUT][/bold blue] Path to save the cleaning pipeline as JSON for reuse. This allows you to save the sequence of operations applied to your data, which can be loaded and executed later using the 'run' command.")] = None,
 
@@ -53,6 +57,16 @@ def clean_command(
                                        help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Suppress non-essential output")] = False,
     show_info: Annotated[bool, typer.Option("--info",
                                            help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show DataFrame information before and after processing")] = False,
+
+    # Catalog operations, datasets and I/O
+    steps: Annotated[Optional[List[str]], typer.Option("--step",
+                                                     help=r"[bold green]\[CATALOG][/bold green] Operation to apply, repeatable: [cyan]name[/cyan] or [cyan]'name={\"param\": value}'[/cyan] (see 'databroom list')")] = None,
+    datasets: Annotated[Optional[List[str]], typer.Option("--dataset",
+                                                        help=r"[bold green]\[CATALOG][/bold green] Named dataset for joins / reconciliation / referential checks, repeatable: [cyan]alias=path[/cyan]")] = None,
+    trust_pickle: Annotated[bool, typer.Option("--trust-pickle",
+                                              help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only for files you trust: unpickling can execute code)")] = False,
+    to_clipboard: Annotated[bool, typer.Option("--to-clipboard",
+                                              help=r"[bold blue]\[OUTPUT][/bold blue] Copy the result to the clipboard (tab separated)")] = False,
 
     # NEW SIMPLIFIED CLEANING OPERATIONS
     clean_all: Annotated[bool, typer.Option("--clean-all",
@@ -170,8 +184,11 @@ def clean_command(
     if verbose:
         console.print(f"Loading data from: {input_file}")
 
-    janitor = load_dataframe(input_file, engine=engine, polars_threshold_mb=polars_threshold_mb)
+    janitor = load_dataframe(input_file, engine=engine, polars_threshold_mb=polars_threshold_mb,
+                             trust_pickle=trust_pickle)
     if janitor is None:
+        raise typer.Exit(1)
+    if not register_datasets(janitor, datasets, trust_pickle):
         raise typer.Exit(1)
 
     if (verbose or show_info) and not quiet:
@@ -256,6 +273,13 @@ def clean_command(
         applier = OperationApplier(janitor, verbose=verbose)
         operations_applied = applier.apply_operations(operation_flags, operation_params)
 
+    if steps:
+        if verbose:
+            console.print(f"Catalog steps: {steps}")
+        if not apply_steps(janitor, steps, verbose=verbose):
+            raise typer.Exit(1)
+    operations_applied = len(janitor.get_history()) > 0
+
     if not operations_applied and not quiet:
         console.print(MESSAGES['no_operations'], style="yellow")
 
@@ -285,14 +309,24 @@ def clean_command(
         if not save_dataframe(janitor.get_df(), output_file):
             success = False
 
+    if to_clipboard:
+        try:
+            janitor.to_clipboard()
+            if not quiet:
+                console.print("Result copied to the clipboard", style="green")
+        except ValueError as e:
+            console.print(str(e), style="red")
+            success = False
+
     # Generate and save code
     if output_code and operations_applied:
-        if not generate_and_save_code(janitor, output_code, lang, data_file=input_file):
+        if not generate_and_save_code(janitor, output_code, lang, data_file=input_file,
+                                      strict=not allow_partial_code):
             success = False
 
     # Show summary
     if operations_applied and not quiet:
-        if 'applier' in locals():
+        if 'applier' in locals() and not steps:
             summary = applier.get_summary()
             show_processing_summary(summary)
         else:
@@ -319,7 +353,9 @@ def run_command(
     output_code: Annotated[Optional[str], typer.Option("--output-code", "-c",
                                                       help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for generated code")] = None,
     lang: Annotated[str, typer.Option("--lang", "-l",
-                                     help=r"[bold blue]\[OUTPUT][/bold blue] Code generation language ([green]py, python, r[/green])")] = "py",
+                                     help=r"[bold blue]\[OUTPUT][/bold blue] Code language: [green]py[/green] (Databroom), [green]pandas[/green], [green]polars[/green], [green]r[/green], [green]sql[/green] (SQL Server)")] = "py",
+    allow_partial_code: Annotated[bool, typer.Option("--allow-partial-code",
+                                                     help=r"[bold blue]\[OUTPUT][/bold blue] Write the script even if some steps cannot be translated (an explicit stop is inserted at those steps)")] = False,
 
 
     # Engine Options
@@ -337,7 +373,11 @@ def run_command(
     quiet: Annotated[bool, typer.Option("--quiet", "-q",
                                        help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Suppress non-essential output")] = False,
     show_info: Annotated[bool, typer.Option("--info",
-                                           help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show DataFrame information before and after processing")] = False
+                                           help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show DataFrame information before and after processing")] = False,
+    datasets: Annotated[Optional[List[str]], typer.Option("--dataset",
+                                                        help=r"[bold green]\[CATALOG][/bold green] Named dataset used by the pipeline, repeatable: [cyan]alias=path[/cyan] (overrides the path saved in the pipeline)")] = None,
+    trust_pickle: Annotated[bool, typer.Option("--trust-pickle",
+                                              help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only for files you trust)")] = False,
 ):
     """
     [bold]Run a saved cleaning pipeline on DataFrame and generate executable code.[/bold]
@@ -378,8 +418,11 @@ def run_command(
     if verbose:
         console.print(f"Loading data from: {input_file}")
 
-    janitor = load_dataframe(input_file, engine=engine, polars_threshold_mb=polars_threshold_mb)
+    janitor = load_dataframe(input_file, engine=engine, polars_threshold_mb=polars_threshold_mb,
+                             trust_pickle=trust_pickle)
     if janitor is None:
+        raise typer.Exit(1)
+    if not register_datasets(janitor, datasets, trust_pickle):
         raise typer.Exit(1)
 
     if (verbose or show_info) and not quiet:
@@ -399,21 +442,11 @@ def run_command(
         console.print(f"Loading pipeline from: {pipeline_file}")
 
     try:
-        # Load pipeline
         loaded_history = janitor.load_pipeline(pipeline_file)
-        if not loaded_history:
-            console.print(f"Failed to load pipeline from: {pipeline_file}", style="red")
-            raise typer.Exit(1)
-
         if verbose:
             console.print(f"Loaded pipeline with {len(loaded_history)} operations")
-
-        # Execute pipeline
-        if verbose:
             console.print("Executing pipeline operations...")
-
-        janitor.pipeline.run_pipeline(pipeline_file, loaded_history)
-
+        janitor.run_pipeline(path=pipeline_file)
         operations_applied = len(loaded_history) > 0
 
     except Exception as e:
@@ -437,7 +470,8 @@ def run_command(
 
     # Generate and save code
     if output_code and operations_applied:
-        if not generate_and_save_code(janitor, output_code, lang, data_file=input_file):
+        if not generate_and_save_code(janitor, output_code, lang, data_file=input_file,
+                                      strict=not allow_partial_code):
             success = False
 
     # Show summary
@@ -512,78 +546,126 @@ def convert_command(
 
 
 # Additional command to show available operations
-def list_operations():
-    """[bold green]List all available cleaning operations grouped by category[/bold green]"""
+def list_operations(
+    operation: Annotated[Optional[str], typer.Argument(help="Show the parameters and an example of one operation")] = None,
+    category: Annotated[Optional[str], typer.Option("--category", help="Only one category (e.g. validation)")] = None,
+):
+    """[bold green]List the available operations grouped by category[/bold green]"""
+    import json
+
     from rich.table import Table
-    from rich.panel import Panel
-    from rich.columns import Columns
-    
-    # Main operations table
-    operations_table = Table(title="[bold magenta]Available Cleaning Operations[/bold magenta]", show_header=True)
-    operations_table.add_column("[bold]Operation[/bold]", style="cyan", no_wrap=True)
-    operations_table.add_column("[bold]CLI Flag[/bold]", style="green")
-    operations_table.add_column("[bold]Parameters[/bold]", style="yellow")
-    operations_table.add_column("[bold]Description[/bold]", style="white")
-    
-    for op_name, op_config in CLEANING_OPERATIONS.items():
-        params = list(op_config['params'].keys()) if op_config['params'] else []
-        param_str = ", ".join(params) if params else "None"
-        
-        operations_table.add_row(
-            op_name,
-            f"--{op_config['cli_flag']}",
-            param_str,
-            op_config['help']
-        )
-    
-    # Tables by groups
-    output_options = Table(title=r"[bold blue]\[OUTPUT] Options[/bold blue]", show_header=True, border_style="blue")
-    output_options.add_column("[bold]Flag[/bold]", style="green")
-    output_options.add_column("[bold]Description[/bold]", style="white")
-    output_options.add_row("[green]--output-file, -o[/green]", "Save cleaned DataFrame")
-    output_options.add_row("[green]--output-code, -c[/green]", "Generate executable code")
-    output_options.add_row("[green]--lang, -l[/green]", "Code language ([cyan]py, r[/cyan])")
-    output_options.add_row("[green]--save-parquet[/green]", "Also save the input as Parquet")
-    
-    behavior_options = Table(title=r"[bold yellow]\[BEHAVIOR] Options[/bold yellow]", show_header=True, border_style="yellow")
-    behavior_options.add_column("[bold]Flag[/bold]", style="green")
-    behavior_options.add_column("[bold]Description[/bold]", style="white")
-    behavior_options.add_row("[green]--verbose, -v[/green]", "Show detailed information")
-    behavior_options.add_row("[green]--quiet, -q[/green]", "Suppress output")
-    behavior_options.add_row("[green]--info[/green]", "Show DataFrame statistics")
-    behavior_options.add_row("[green]--engine, -e[/green]", "auto / pandas / polars")
-    behavior_options.add_row("[green]--polars-threshold-mb[/green]", "Auto switch size (default 50)")
-    
-    params_options = Table(title=r"[bold red]\[PARAMS] Options[/bold red]", show_header=True, border_style="red")
-    params_options.add_column("[bold]Flag[/bold]", style="green")
-    params_options.add_column("[bold]Description[/bold]", style="white")
-    params_options.add_row("[green]--remove-empty-cols-threshold[/green]", "Threshold for column removal ([dim]0.0-1.0[/dim])")
-    
-    # Show all
-    console.print(operations_table)
-    console.print("\n")
-    
-    # Mostrar opciones en columnas
-    console.print(Columns([output_options, behavior_options, params_options]))
-    
-    console.print(f"\n[bold magenta]Total operations available:[/bold magenta] [green]{len(CLEANING_OPERATIONS)}[/green]")
-    console.print("[bold yellow]Use multiple flags to chain operations together![/bold yellow]")
-    console.print("\n[bold cyan]Quick Examples:[/bold cyan]")
-    console.print("  [dim]# Smart clean everything (recommended)[/dim]")
-    console.print("  [green]databroom clean[/green] [cyan]data.csv[/cyan] [blue]--clean-all --output-file clean.csv[/blue]")
-    console.print()
-    console.print("  [dim]# Column cleaning with code generation[/dim]")
-    console.print("  [green]databroom clean[/green] [cyan]messy.xlsx[/cyan] [blue]--clean-columns[/blue] \\")
-    console.print("                    [blue]--output-code script.py --verbose[/blue]")
-    console.print()
-    console.print("  [dim]# Advanced options with R output[/dim]")
-    console.print("  [green]databroom clean[/green] [cyan]dataset.json[/cyan] [blue]--clean-rows[/blue] [red]--empty-threshold 0.7 --no-snakecase[/red] \\")
-    console.print("                    [blue]--output-code analysis.R --lang r[/blue]")
-    console.print()
-    console.print("  [dim]# Convert a file to Parquet for faster future loads[/dim]")
-    console.print("  [green]databroom convert[/green] [cyan]big_data.csv[/cyan] [blue]-o big_data.parquet[/blue]")
-    console.print()
-    console.print("[bold green]Tip:[/bold green] Use [yellow]--help[/yellow] on any command for detailed examples and documentation!")
+
+    from databroom.core import registry
+
+    if operation:
+        try:
+            spec = registry.get(operation)
+        except ValueError as e:
+            console.print(str(e), style="red")
+            raise typer.Exit(1)
+        console.print(f"[bold cyan]{spec.name}[/bold cyan]  [dim]{registry.CATEGORIES[spec.category]} - "
+                      f"{spec.kind}{' - preset' if spec.is_preset else ''}[/dim]")
+        console.print(spec.summary)
+        table = Table(show_header=True, header_style="bold magenta")
+        for col in ("Parameter", "Kind", "Default", "Description"):
+            table.add_column(col)
+        for p in spec.params:
+            default = "[red]required[/red]" if p.required else repr(p.default)
+            kind = p.kind + (f" {list(p.choices)}" if p.choices else "")
+            table.add_row(p.name, kind, default, p.help)
+        console.print(table)
+        if spec.example:
+            example = json.dumps(spec.example, ensure_ascii=False)
+            console.print("\n[bold]Example[/bold]")
+            console.print(f"  databroom clean data.csv --step '{spec.name}={example}' -o out.csv", markup=False)
+            args = ", ".join(f"{k}={v!r}" for k, v in spec.example.items())
+            console.print(f"  broom.{spec.name}({args})", markup=False)
+        return
+
+    grouped = registry.by_category()
+    if category:
+        if category not in grouped:
+            console.print(f"Unknown category '{category}'. Use one of: {', '.join(grouped)}", style="red")
+            raise typer.Exit(1)
+        grouped = {category: grouped[category]}
+    total = 0
+    for cat, specs in grouped.items():
+        table = Table(title=f"[bold magenta]{registry.CATEGORIES[cat]}[/bold magenta] [dim]({cat})[/dim]",
+                      show_header=True, title_justify="left")
+        table.add_column("Operation", style="cyan", no_wrap=True)
+        table.add_column("Type", style="yellow")
+        table.add_column("Parameters", style="green")
+        table.add_column("Description")
+        for spec in specs:
+            kind = "preset" if spec.is_preset else ("original" if spec.legacy else "base")
+            params = ", ".join(p.name + ("*" if p.required else "") for p in spec.params) or "-"
+            table.add_row(spec.name, kind, params, spec.summary)
+            total += 1
+        console.print(table)
+    console.print(f"\n[bold]{total} operations[/bold] ([dim]* required parameter[/dim]). "
+                  "Details: [green]databroom list OPERATION[/green]. "
+                  "Coverage of the 44-item catalog: [green]databroom catalog[/green].")
+    console.print("Apply them with [green]--step[/green], e.g. "
+                  "[cyan]databroom clean data.csv --step 'filter_rows={\"where\": \"amount > 0\"}' -o out.csv[/cyan]")
+
+
+def catalog_command(
+    check: Annotated[bool, typer.Option("--check", help="Run every example on pandas and polars and check code "
+                                                        "generation for each language")] = False,
+    item: Annotated[Optional[int], typer.Option("--item", help="Show one catalog item (1-44) with its example")] = None,
+):
+    """[bold green]Show the 44-item functional coverage catalog[/bold green]"""
+    import json
+
+    from rich.table import Table
+
+    from databroom.core import catalog
+
+    if item is not None:
+        try:
+            entry = catalog.get(item)
+        except KeyError:
+            console.print("Catalog items are numbered 1-44", style="red")
+            raise typer.Exit(1)
+        console.print(f"[bold cyan]{entry.number}. {entry.name}[/bold cyan] [dim]({entry.category})[/dim]")
+        console.print(entry.purpose)
+        console.print(f"Resolution: [yellow]{entry.resolution}[/yellow] - operations: {', '.join(entry.operations)}")
+        if entry.note:
+            console.print(f"[dim]{entry.note}[/dim]")
+        for op, params in entry.steps:
+            console.print(f"  --step '{op}={json.dumps(params, ensure_ascii=False, default=str)}'", markup=False)
+        return
+
+    rows = catalog.coverage() if check else [i.describe() for i in catalog.items()]
+    table = Table(title="[bold magenta]Functional coverage catalog[/bold magenta]", show_header=True)
+    table.add_column("#", justify="right")
+    table.add_column("Category", style="cyan")
+    table.add_column("Operation")
+    table.add_column("Resolved by", style="green")
+    if check:
+        for col in ("pandas", "polars", "Py", "pandas code", "polars code", "R", "SQL"):
+            table.add_column(col)
+    for row in rows:
+        ops = row["operations"] if isinstance(row["operations"], str) else ", ".join(row["operations"])
+        cells = [str(row["number"]), row["category"], row["name"], ops]
+        if check:
+            def mark(value):
+                if value == "ok":
+                    return "[green]ok[/green]"
+                if str(value).startswith("n/a"):
+                    return "[dim]n/a[/dim]"
+                return "[yellow]limited[/yellow]"
+            cells += [mark(row[k]) for k in ("pandas_engine", "polars_engine", "python", "pandas", "polars", "r", "sql")]
+        table.add_row(*cells)
+    console.print(table)
+    if check:
+        limited = [(r["number"], lang, r[lang]) for r in rows for lang in ("r", "sql")
+                   if r[lang] not in ("ok",) and not str(r[lang]).startswith("n/a")]
+        for number, lang, reason in limited:
+            console.print(f"  #{number} {lang}: {reason}", style="yellow")
+    else:
+        console.print("[dim]Use --check to run every example and verify code generation.[/dim]")
+
 
 # Function for testing and debugging
 def show_available_operations():

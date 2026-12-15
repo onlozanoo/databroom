@@ -4,7 +4,7 @@ import typer
 from rich.console import Console
 from typing import Optional
 
-from .commands import clean_command, run_command, convert_command, list_operations, gui_command
+from .commands import clean_command, run_command, convert_command, list_operations, catalog_command, gui_command
 from .config import MESSAGES
 
 # Create main application
@@ -120,8 +120,13 @@ app.command(
 # Register info command
 app.command(
     "list", 
-    help="[bold blue]List all available[/bold blue] cleaning operations"
+    help="[bold blue]List all available[/bold blue] operations by category (or show one with its parameters)"
 )(list_operations)
+
+app.command(
+    "catalog",
+    help="[bold blue]Coverage catalog[/bold blue] of the 44 data preparation and validation operations"
+)(catalog_command)
 
 # Register GUI command
 app.command(

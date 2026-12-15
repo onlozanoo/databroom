@@ -7,6 +7,7 @@ output order is fixed (see ``join``) and key columns given with ``on`` are
 coalesced.
 """
 
+import warnings
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -121,4 +122,6 @@ def concat(frames: List[pd.DataFrame], labels: List[str], how: str, columns: Lis
         if source_column:
             part[source_column] = label
         parts.append(part)
-    return pd.concat(parts, ignore_index=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)  # all-missing columns in some parts
+        return pd.concat(parts, ignore_index=True)
