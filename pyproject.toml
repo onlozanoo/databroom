@@ -106,6 +106,7 @@ databroom = [
     "generators/templates/*.j2",
     "generators/templates/*.html",
     "gui/static/*",
+    "gui/static/*/*",
     "tests/data/*"
 ]
 

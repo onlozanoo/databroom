@@ -2,8 +2,12 @@
 Data cleaning operations component for Databroom GUI.
 """
 
+import inspect
+from functools import partial
+
 import streamlit as st
 from databroom.core.debug_logger import debug_log
+from databroom.gui.components.column_sorter import column_sorter, moved_columns
 from databroom.core.engine import is_empty
 from databroom.gui.utils.session import sync_history
 
@@ -176,8 +180,143 @@ def _render_rename_column():
             st.success(f"✏️ Column '{old}' renamed to '{new_value}'")
             st.rerun()
 
+def _reorder_state(columns):
+    """Keep the pending column order in sync with the current DataFrame.
+
+    Returns the pending order and a nonce used to version the sorter widgets
+    (bumped on reset or whenever the DataFrame's columns change).
+    """
+    signature = tuple(columns)
+    if st.session_state.get('reorder_signature') != signature:
+        st.session_state['reorder_signature'] = signature
+        st.session_state['reorder_pending'] = list(columns)
+        st.session_state['reorder_nonce'] = st.session_state.get('reorder_nonce', 0) + 1
+    return st.session_state['reorder_pending'], st.session_state.get('reorder_nonce', 0)
+
+
+def _on_reorder_sorter_change(widget_key):
+    """Store the order emitted by a sorter instance as the pending order."""
+    value = st.session_state.get(widget_key)
+    if not value:
+        return
+    # The frontend works with strings; map back to the real column labels
+    # (pandas allows non-string labels such as integers).
+    by_label = {str(col): col for col in st.session_state.get('reorder_signature') or ()}
+    order = [by_label[label] for label in value if label in by_label]
+    if len(order) == len(by_label):
+        st.session_state['reorder_pending'] = order
+
+
+def _reset_reorder_pending():
+    """Discard pending changes and rebuild the sorter widgets."""
+    signature = st.session_state.get('reorder_signature') or ()
+    st.session_state['reorder_pending'] = list(signature)
+    st.session_state['reorder_nonce'] = st.session_state.get('reorder_nonce', 0) + 1
+
+
+def _render_column_sorter(columns, dtypes, layout, max_height, key_prefix):
+    """Render a sorter instance bound to the shared pending order."""
+    pending, nonce = _reorder_state(columns)
+    widget_key = f"{key_prefix}_{nonce}"
+    wide = layout == "grid"
+    column_sorter(
+        items=pending,
+        original=columns,
+        dtypes=dtypes,
+        layout=layout,
+        max_height=max_height,
+        # The sidebar is narrow: only offer the filter when the list is long.
+        show_filter=wide or len(columns) > 12,
+        show_hint=wide,
+        key=widget_key,
+        on_change=partial(_on_reorder_sorter_change, widget_key),
+    )
+    return st.session_state['reorder_pending']
+
+
+def _apply_reorder(columns, new_order):
+    """Apply the pending order to the DataFrame. Returns True on success."""
+    debug_log("Reorder Columns confirmed", "GUI")
+    st.session_state.last_interaction = 'reorder_columns'
+
+    if list(new_order) == list(columns):
+        st.info("ℹ️ The column order has not changed.")
+        return False
+
+    try:
+        st.session_state.broom.reorder_columns(columns=list(new_order))
+    except ValueError as exc:
+        st.error(f"❌ {exc}")
+        return False
+
+    sync_history()
+    moved = moved_columns(columns, new_order)
+    if moved:
+        details = ", ".join(f"'{col}' → #{list(new_order).index(col) + 1}" for col in moved)
+        st.session_state.cleaning_history.append(f"Reordered columns; moved {details}")
+    else:
+        st.session_state.cleaning_history.append("Reordered columns")
+    return True
+
+
+def _column_dtypes(df, columns):
+    """Short dtype labels per column for display in the sorter."""
+    try:
+        return {str(col): str(dtype) for col, dtype in zip(columns, df.dtypes)}
+    except Exception:  # pragma: no cover - display-only nicety
+        return {}
+
+
+def _open_reorder_dialog_body():
+    """Body of the large reorder dialog (wide grid layout)."""
+    df = st.session_state.broom.get_df()
+    columns = list(df.columns)
+    st.caption(
+        "Drag columns into the desired order. Use the filter to find a column "
+        "quickly, or the arrows to move it one step or straight to the start/end."
+    )
+    pending = _render_column_sorter(
+        columns, _column_dtypes(df, columns), layout="grid", max_height=460,
+        key_prefix="reorder_sorter_dialog",
+    )
+
+    col_apply, col_reset = st.columns([3, 1])
+    with col_reset:
+        st.button(
+            "↺ Reset",
+            use_container_width=True,
+            key="reorder_dialog_reset_btn",
+            on_click=_reset_reorder_pending,
+            disabled=pending == columns,
+        )
+    with col_apply:
+        if st.button(
+            "Apply Reorder",
+            type="primary",
+            use_container_width=True,
+            key="reorder_dialog_apply_btn",
+            disabled=pending == columns,
+        ):
+            if _apply_reorder(columns, pending):
+                st.session_state['reorder_flash'] = True
+                st.rerun()
+
+
+if hasattr(st, "dialog"):
+    _dialog_kwargs = {"width": "large"}
+    try:
+        if "on_dismiss" in inspect.signature(st.dialog).parameters:
+            # Refresh the sidebar sorter with any order chosen in the dialog.
+            _dialog_kwargs["on_dismiss"] = "rerun"
+    except (TypeError, ValueError):  # pragma: no cover
+        pass
+    _reorder_dialog = st.dialog("🔀 Reorder Columns", **_dialog_kwargs)(_open_reorder_dialog_body)
+else:  # pragma: no cover - Streamlit < 1.37
+    _reorder_dialog = None
+
+
 def _render_reorder_columns():
-    """Render reorder columns operation."""
+    """Render reorder columns operation (drag-and-drop)."""
     df = st.session_state.broom.get_df()
     columns = list(df.columns)
 
@@ -186,47 +325,44 @@ def _render_reorder_columns():
             st.info("Load data to reorder columns.")
             return
 
-        preset = [
-            col for col in st.session_state.get('reorder_columns_selection', columns)
-            if col in columns
-        ]
-        if not preset:
-            preset = columns
+        if st.session_state.pop('reorder_flash', False):
+            st.success("🔀 Columns reordered")
 
-        selection = st.multiselect(
-            "Select columns in the desired leading order",
-            options=columns,
-            default=preset,
-            help="Choose the columns that should appear first; other columns keep their relative order",
-            key="reorder_columns_multiselect"
+        st.caption("Drag column names into the desired order.")
+        pending = _render_column_sorter(
+            columns, _column_dtypes(df, columns), layout="list", max_height=300,
+            key_prefix="reorder_sorter_inline",
         )
-        st.session_state['reorder_columns_selection'] = selection
+        unchanged = pending == columns
 
-        if st.button(
+        apply_clicked = st.button(
             "Apply Reorder",
             use_container_width=True,
-            key="reorder_columns_apply_btn"
-        ):
-            debug_log("Reorder Columns confirmed", "GUI")
-            st.session_state.last_interaction = 'reorder_columns'
+            key="reorder_columns_apply_btn",
+            disabled=unchanged,
+        )
+        col_reset, col_expand = st.columns(2)
+        with col_reset:
+            st.button(
+                "↺",
+                help="Reset to the current column order",
+                use_container_width=True,
+                key="reorder_columns_reset_btn",
+                on_click=_reset_reorder_pending,
+                disabled=unchanged,
+            )
+        with col_expand:
+            if st.button(
+                "⤢",
+                help="Open a larger editor (handy for wide datasets)",
+                use_container_width=True,
+                key="reorder_columns_expand_btn",
+                disabled=_reorder_dialog is None,
+            ):
+                _reorder_dialog()
 
-            if not selection:
-                st.error("❌ Select at least one column to reorder.")
-                return
-
-            try:
-                st.session_state.broom.reorder_columns(columns=selection)
-            except ValueError as exc:
-                st.error(f"❌ {exc}")
-                return
-
-            sync_history()
-            if selection:
-                lead = ", ".join(selection)
-                st.session_state.cleaning_history.append(f"Reordered columns; moved {lead} to the front")
-            else:
-                st.session_state.cleaning_history.append("Reordered columns")
-            st.success("🔀 Columns reordered")
+        if apply_clicked and _apply_reorder(columns, pending):
+            st.session_state['reorder_flash'] = True
             st.rerun()
 
 def _render_drop_columns():

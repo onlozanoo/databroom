@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Column sorter</title>
+<style>
+  :root {
+    --primary: #ff4b4b;
+    --bg: #ffffff;
+    --bg2: #f0f2f6;
+    --text: #31333f;
+    --font: "Source Sans Pro", sans-serif;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .search {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    border-radius: var(--radius);
+    border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+    background: var(--bg2);
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+  .search:focus { border-color: var(--primary); }
+  .status {
+    font-size: 12px;
+    opacity: .7;
+    white-space: nowrap;
+  }
+  .status.changed { color: var(--primary); opacity: 1; font-weight: 600; }
+  .scroller {
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 2px 4px 2px 2px;
+    border-radius: var(--radius);
+  }
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 4px;
+    grid-template-columns: 1fr;
+  }
+  .list.grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 5px 6px 5px 4px;
+    border-radius: var(--radius);
+    background: var(--bg2);
+    border: 1px solid transparent;
+    border-left: 3px solid transparent;
+    position: relative;
+    cursor: grab;
+    touch-action: none;
+    transition: background .12s, border-color .12s, opacity .12s;
+  }
+  .item:hover { border-color: color-mix(in srgb, var(--text) 14%, transparent); }
+  .item:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+  .item.moved { border-left-color: var(--primary); }
+  .item.dim { opacity: .35; }
+  .item.placeholder {
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    border: 1px dashed var(--primary);
+  }
+  .item.placeholder > * { visibility: hidden; }
+  .handle {
+    flex: none;
+    width: 12px;
+    font-size: 12px;
+    line-height: 1;
+    letter-spacing: -2px;
+    opacity: .45;
+  }
+  .pos {
+    flex: none;
+    min-width: 22px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    opacity: .6;
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dtype {
+    flex: none;
+    max-width: 70px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text) 9%, transparent);
+    opacity: .8;
+  }
+  .btns {
+    position: absolute;
+    right: 3px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    gap: 1px;
+    padding: 1px 2px;
+    border-radius: 6px;
+    background: var(--bg2);
+    box-shadow: -10px 0 8px -2px var(--bg2);
+    z-index: 1;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .12s;
+  }
+  .item:hover .btns, .item:focus-within .btns { opacity: 1; pointer-events: auto; }
+  .ghost .btns, .placeholder .btns { display: none; }
+  .btn {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    font-size: 12px;
+    line-height: 1;
+    padding: 3px 4px;
+    border-radius: 4px;
+    opacity: .5;
+  }
+  .btn:hover { opacity: 1; background: color-mix(in srgb, var(--text) 10%, transparent); }
+  .btn:disabled { opacity: .15; cursor: default; background: transparent; }
+  .compact .btn.edge, .compact .dtype { display: none; }
+  .compact .item { padding: 4px 6px 4px 3px; }
+  .compact .pos { min-width: 16px; }
+  .no-filter .toolbar .search { display: none; }
+  .no-filter .toolbar { justify-content: flex-end; margin-bottom: 4px; }
+  .ghost {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    margin: 0;
+    cursor: grabbing;
+    border-color: var(--primary);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .22);
+    opacity: .95;
+  }
+  .hint { font-size: 11.5px; opacity: .6; margin-top: 6px; }
+  .empty { font-size: 12.5px; opacity: .6; padding: 8px 4px; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="toolbar">
+    <input id="search" class="search" type="search" placeholder="Filter columns…" autocomplete="off">
+    <span id="status" class="status"></span>
+  </div>
+  <div id="scroller" class="scroller">
+    <ul id="list" class="list" role="listbox" aria-label="Column order"></ul>
+    <div id="empty" class="empty" hidden>No columns match the filter.</div>
+  </div>
+  <div id="hint" class="hint">Drag to reorder · Alt+↑/↓ moves the focused column</div>
+</div>
+<script>
+(function () {
+  "use strict";
+
+  // ---- Streamlit component protocol (v1, no build step) -------------------
+  function send(type, data) {
+    window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data || {}), "*");
+  }
+  function setFrameHeight() {
+    send("streamlit:setFrameHeight", { height: Math.ceil(document.getElementById("root").getBoundingClientRect().height) + 4 });
+  }
+
+  // ---- State ---------------------------------------------------------------
+  var original = [];     // current DataFrame column order
+  var order = [];        // indices into `original`, in pending order
+  var dtypes = {};
+  var lastArgsKey = null;
+  var filterText = "";
+
+  var listEl = document.getElementById("list");
+  var scroller = document.getElementById("scroller");
+  var statusEl = document.getElementById("status");
+  var searchEl = document.getElementById("search");
+  var emptyEl = document.getElementById("empty");
+
+  // Columns NOT on the longest increasing subsequence are the ones the user
+  // actually moved (everything else merely shifted to make room).
+  function movedSet(idx) {
+    var n = idx.length, tails = [], tailPos = [], prev = new Array(n);
+    for (var i = 0; i < n; i++) {
+      var lo = 0, hi = tails.length;
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (tails[mid] < idx[i]) lo = mid + 1; else hi = mid; }
+      tails[lo] = idx[i]; tailPos[lo] = i; prev[i] = lo > 0 ? tailPos[lo - 1] : -1;
+    }
+    var keep = new Set();
+    for (var k = tails.length ? tailPos[tails.length - 1] : -1; k >= 0; k = prev[k]) keep.add(idx[k]);
+    var moved = new Set();
+    idx.forEach(function (v) { if (!keep.has(v)) moved.add(v); });
+    return moved;
+  }
+
+  function commit() {
+    var names = order.map(function (i) { return original[i]; });
+    send("streamlit:setComponentValue", { value: names, dataType: "json" });
+    render();
+  }
+
+  function moveTo(from, to) {
+    if (to < 0 || to >= order.length || from === to) return;
+    var v = order.splice(from, 1)[0];
+    order.splice(to, 0, v);
+    commit();
+  }
+
+  function render() {
+    var moved = movedSet(order);
+    var f = filterText.toLowerCase();
+    var visible = 0;
+    listEl.innerHTML = "";
+    order.forEach(function (colIdx, pos) {
+      var name = String(original[colIdx]);
+      var li = document.createElement("li");
+      li.className = "item" + (moved.has(colIdx) ? " moved" : "");
+      li.dataset.pos = pos;
+      li.tabIndex = 0;
+      li.setAttribute("role", "option");
+      li.title = name + (dtypes[name] ? "  (" + dtypes[name] + ")" : "") + "  · original position " + (colIdx + 1);
+      if (f && name.toLowerCase().indexOf(f) === -1) li.classList.add("dim"); else visible++;
+
+      li.innerHTML =
+        '<span class="handle" aria-hidden="true">⋮⋮</span>' +
+        '<span class="pos"></span><span class="name"></span>' +
+        (dtypes[name] ? '<span class="dtype"></span>' : "") +
+        '<span class="btns">' +
+          '<button class="btn edge" data-act="top" title="Move to first">⤒</button>' +
+          '<button class="btn" data-act="up" title="Move up">↑</button>' +
+          '<button class="btn" data-act="down" title="Move down">↓</button>' +
+          '<button class="btn edge" data-act="bottom" title="Move to last">⤓</button>' +
+        '</span>';
+      li.querySelector(".pos").textContent = pos + 1;
+      li.querySelector(".name").textContent = name;
+      if (dtypes[name]) li.querySelector(".dtype").textContent = dtypes[name];
+      var last = order.length - 1;
+      li.querySelector('[data-act="top"]').disabled = pos === 0;
+      li.querySelector('[data-act="up"]').disabled = pos === 0;
+      li.querySelector('[data-act="down"]').disabled = pos === last;
+      li.querySelector('[data-act="bottom"]').disabled = pos === last;
+      listEl.appendChild(li);
+    });
+    emptyEl.hidden = !(f && visible === 0);
+    statusEl.textContent = moved.size ? moved.size + " moved" : "Original order";
+    statusEl.classList.toggle("changed", moved.size > 0);
+    setFrameHeight();
+  }
+
+  // ---- Buttons & keyboard --------------------------------------------------
+  listEl.addEventListener("click", function (e) {
+    var btn = e.target.closest(".btn");
+    if (!btn || btn.disabled) return;
+    var pos = Number(btn.closest(".item").dataset.pos);
+    var act = btn.dataset.act;
+    var target = act === "top" ? 0 : act === "bottom" ? order.length - 1 : act === "up" ? pos - 1 : pos + 1;
+    moveTo(pos, target);
+    focusPos(target);
+  });
+
+  listEl.addEventListener("keydown", function (e) {
+    var item = e.target.closest(".item");
+    if (!item) return;
+    var pos = Number(item.dataset.pos);
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      var to = pos + (e.key === "ArrowUp" ? -1 : 1);
+      moveTo(pos, to);
+      focusPos(to);
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      focusPos(pos + (e.key === "ArrowUp" ? -1 : 1));
+    }
+  });
+
+  function focusPos(pos) {
+    var el = listEl.querySelector('.item[data-pos="' + Math.max(0, Math.min(order.length - 1, pos)) + '"]');
+    if (el) { el.focus(); el.scrollIntoView({ block: "nearest" }); }
+  }
+
+  searchEl.addEventListener("input", function () {
+    filterText = searchEl.value.trim();
+    render();
+    if (filterText) {
+      var first = listEl.querySelector(".item:not(.dim)");
+      if (first) first.scrollIntoView({ block: "nearest" });
+    }
+  });
+
+  // ---- Pointer-based drag & drop (works for list and grid, mouse and touch) -
+  var drag = null;
+
+  listEl.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0 || e.target.closest(".btn")) return;
+    var item = e.target.closest(".item");
+    if (!item) return;
+    drag = { item: item, from: Number(item.dataset.pos), startX: e.clientX, startY: e.clientY, started: false, pointerId: e.pointerId };
+  });
+
+  function startDrag(e) {
+    var item = drag.item, rect = item.getBoundingClientRect();
+    var ghost = item.cloneNode(true);
+    ghost.classList.add("ghost");
+    ghost.style.width = rect.width + "px";
+    ghost.style.height = rect.height + "px";
+    document.body.appendChild(ghost);
+    drag.ghost = ghost;
+    drag.offX = e.clientX - rect.left;
+    drag.offY = e.clientY - rect.top;
+    item.classList.add("placeholder");
+    drag.started = true;
+    try { listEl.setPointerCapture(drag.pointerId); } catch (_) {}
+  }
+
+  function autoScroll(y) {
+    var r = scroller.getBoundingClientRect(), edge = 36, speed = 0;
+    if (y < r.top + edge) speed = -Math.ceil((r.top + edge - y) / 3);
+    else if (y > r.bottom - edge) speed = Math.ceil((y - (r.bottom - edge)) / 3);
+    if (speed) scroller.scrollTop += speed;
+  }
+
+  window.addEventListener("pointermove", function (e) {
+    if (!drag) return;
+    if (!drag.started) {
+      if (Math.abs(e.clientX - drag.startX) + Math.abs(e.clientY - drag.startY) < 5) return;
+      startDrag(e);
+    }
+    e.preventDefault();
+    drag.ghost.style.left = (e.clientX - drag.offX) + "px";
+    drag.ghost.style.top = (e.clientY - drag.offY) + "px";
+    autoScroll(e.clientY);
+
+    var grid = listEl.classList.contains("grid");
+    var placeholder = drag.item;
+    var items = Array.prototype.filter.call(listEl.children, function (c) { return c !== placeholder; });
+    // Insert before the first item whose centre lies after the pointer
+    // (row-major order for the grid layout, vertical order for the list).
+    var before = null;
+    for (var i = 0; i < items.length; i++) {
+      var r = items[i].getBoundingClientRect();
+      var cy = r.top + r.height / 2;
+      var after;
+      if (grid) {
+        if (e.clientY < r.top) after = true;
+        else if (e.clientY > r.bottom) after = false;
+        else after = e.clientX < r.left + r.width / 2;
+      } else {
+        after = e.clientY < cy;
+      }
+      if (after) { before = items[i]; break; }
+    }
+    if (before !== placeholder.nextSibling) listEl.insertBefore(placeholder, before);
+  }, { passive: false });
+
+  function endDrag() {
+    if (!drag) return;
+    var d = drag;
+    drag = null;
+    if (!d.started) return;
+    d.ghost.remove();
+    d.item.classList.remove("placeholder");
+    var to = Array.prototype.indexOf.call(listEl.children, d.item);
+    if (to !== d.from) moveTo(d.from, to); else render();
+    focusPos(to);
+  }
+  window.addEventListener("pointerup", endDrag);
+  window.addEventListener("pointercancel", endDrag);
+
+  // ---- Receive render events from Streamlit --------------------------------
+  function applyTheme(theme) {
+    if (!theme) return;
+    var s = document.documentElement.style;
+    if (theme.primaryColor) s.setProperty("--primary", theme.primaryColor);
+    if (theme.backgroundColor) s.setProperty("--bg", theme.backgroundColor);
+    if (theme.secondaryBackgroundColor) s.setProperty("--bg2", theme.secondaryBackgroundColor);
+    if (theme.textColor) s.setProperty("--text", theme.textColor);
+    if (theme.font) s.setProperty("--font", theme.font);
+  }
+
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.type !== "streamlit:render") return;
+    var args = data.args || {};
+    applyTheme(data.theme);
+
+    var layout = args.layout === "grid" ? "grid" : "list";
+    listEl.classList.toggle("grid", layout === "grid");
+    document.body.classList.toggle("compact", layout !== "grid");
+    scroller.style.maxHeight = (args.max_height || 360) + "px";
+    document.getElementById("hint").hidden = !!args.hide_hint;
+    document.body.classList.toggle("no-filter", !args.show_filter);
+
+    // Re-sync only when Python sends a different state (e.g. reset, the other
+    // view changed the order, or the DataFrame columns changed) and never mid-drag.
+    var key = JSON.stringify([args.original, args.items]);
+    if (key === lastArgsKey || drag) { setFrameHeight(); return; }
+    lastArgsKey = key;
+
+    original = (args.original || []).slice();
+    dtypes = args.dtypes || {};
+    var lookup = new Map();
+    original.forEach(function (name, i) { if (!lookup.has(name)) lookup.set(name, i); });
+    var seen = new Set();
+    order = [];
+    (args.items || original).forEach(function (name) {
+      var i = lookup.get(name);
+      if (i !== undefined && !seen.has(i)) { seen.add(i); order.push(i); }
+    });
+    original.forEach(function (_, i) { if (!seen.has(i)) order.push(i); });
+    render();
+  });
+
+  window.addEventListener("resize", setFrameHeight);
+  send("streamlit:componentReady", { apiVersion: 1 });
+})();
+</script>
+</body>
+</html>
