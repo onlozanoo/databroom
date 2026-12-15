@@ -254,6 +254,8 @@ def _is_temporal(step: Step, column: str) -> bool:
 
 @emitter.handles("select_columns")
 def _select_columns(step, state):
+    if not step.resolved and step.params.get("columns") and not step.params.get("dtypes")             and step.params.get("pattern") is None:
+        step.resolved = {"columns": list(step.params["columns"])}
     if not step.resolved:
         raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
     cols = strings(step.resolved["columns"])
@@ -620,6 +622,113 @@ def _concat(step, state):
     else:
         pieces.append(RStatement(f"df <- {bind})"))
     pieces.append(f"select(all_of({strings(list(columns) + ([p['source_column']] if p['source_column'] else []))}))")
+    return pieces
+
+
+# ---------------------------------------------------------------------------
+# Aggregation and windows
+# ---------------------------------------------------------------------------
+
+R_OP_HELPERS.update({
+    "db_min": ("db_min <- function(x) {\n  v <- x[!is.na(x)]\n  if (!length(v)) return(x[NA_integer_])\n"
+               "  sort(v, method = \"radix\")[1]\n}"),
+    "db_max": ("db_max <- function(x) {\n  v <- x[!is.na(x)]\n  if (!length(v)) return(x[NA_integer_])\n"
+               "  sort(v, method = \"radix\", decreasing = TRUE)[1]\n}"),
+    "db_wmean": ("db_wmean <- function(x, w) {\n  ok <- !is.na(x) & !is.na(w)\n  d <- sum(w[ok])\n"
+                 "  if (d == 0) NA_real_ else sum(x[ok] * w[ok]) / d\n}"),
+    "db_cum": ("db_cum <- function(x, f, forward = FALSE) {\n  x <- as.numeric(x)\n  if (forward) x <- rev(x)\n"
+               "  fill <- switch(f, sum = 0, max = -Inf, min = Inf)\n"
+               "  out <- switch(f, sum = cumsum(ifelse(is.na(x), fill, x)), max = cummax(ifelse(is.na(x), fill, x)),\n"
+               "                min = cummin(ifelse(is.na(x), fill, x)))\n"
+               "  out[is.na(x)] <- NA_real_\n  if (forward) rev(out) else out\n}"),
+    "db_roll": ("db_roll <- function(x, n, f, minp, forward = FALSE) {\n  x <- as.numeric(x); k <- length(x)\n"
+                "  out <- rep(NA_real_, k)\n  for (i in seq_len(k)) {\n"
+                "    idx <- if (forward) i:min(k, i + n - 1) else max(1, i - n + 1):i\n"
+                "    v <- x[idx]; v <- v[!is.na(v)]\n    if (length(v) >= minp) out[i] <- f(v)\n  }\n  out\n}"),
+    "db_rank": ("db_rank <- function(x, method, descending = FALSE) {\n"
+                "  key <- if (descending) -xtfrm(x) else xtfrm(x)\n"
+                "  if (method == \"dense\") return(as.numeric(dense_rank(key)))\n"
+                "  r <- rank(key, ties.method = method, na.last = \"keep\")\n  as.numeric(r)\n}"),
+})
+
+_SUMMARY = {
+    "count": "sum(!is.na({x}))", "size": "n()", "nunique": "n_distinct({x}, na.rm = TRUE)",
+    "sum": "sum({x}, na.rm = TRUE)", "mean": "mean({x}, na.rm = TRUE)", "median": "median({x}, na.rm = TRUE)",
+    "std": "sd({x}, na.rm = TRUE)", "var": "var({x}, na.rm = TRUE)", "first": "first({x}, na_rm = TRUE)",
+    "last": "last({x}, na_rm = TRUE)", "n_null": "sum(is.na({x}))", "pct_null": "mean(is.na({x})) * 100",
+    "pct_rows": "n() / first(.db_total) * 100",
+}
+
+
+def _summary(func, column, weight, state):
+    x = ident(column) if column else ""
+    if func in ("min", "max"):
+        _helper(state, f"db_{func}")
+        return f"db_{func}({x})"
+    if func == "weighted_mean":
+        _helper(state, "db_wmean")
+        return f"db_wmean({x}, {ident(weight)})"
+    return _SUMMARY[func].format(x=x)
+
+
+@emitter.handles("aggregate")
+def _aggregate(step, state):
+    from databroom.generators.emitters.pandas import _normalized_aggs
+    p = step.params
+    group = list(p["group_by"] or [])
+    aggs = _normalized_aggs(step)
+    pieces = ["mutate(.db_row = row_number(), .db_total = n())"]
+    if group:
+        pieces.append(f"group_by(across(all_of({strings(group)})))")
+    items = [".db_first = min(.db_row)"] + [f"{ident(a['alias'])} = {_summary(a['func'], a['column'], a['weight'], state)}"
+                                           for a in aggs]
+    pieces.append(f"summarise({', '.join(items)}, .groups = \"drop\")")
+    pieces.append("arrange(.db_first)")
+    if p["sort_by"]:
+        keys = ", ".join(f"desc({ident(c)})" if p["descending"] else ident(c) for c in p["sort_by"])
+        pieces.append(f"arrange({keys})")
+    pieces.append(f"select(all_of({strings(group + [a['alias'] for a in aggs])}))")
+    return pieces
+
+
+@emitter.handles("window")
+def _window(step, state):
+    from databroom.generators.emitters.pandas import window_params
+    p = step.params
+    func, min_periods, alias = window_params(step)
+    x = ident(p["column"])
+    forward = p["direction"] == "forward"
+    if func in ("sum", "mean", "median", "min", "max", "std", "var", "count", "size", "nunique", "weighted_mean"):
+        value = _summary(func, p["column"], p["weight"], state)
+    elif func == "shift":
+        n = int(p["periods"])
+        value = f"lag({x}, {n})" if n >= 0 else f"lead({x}, {-n})"
+    elif func == "diff":
+        value = f"({x} - lag({x}, {int(p['periods'])}))"
+    elif func == "pct_change":
+        prev = f"lag({x}, {int(p['periods'])})"
+        value = f"if_else({prev} == 0, NA_real_, {x} / {prev} - 1)"
+    elif func in ("cumsum", "cummax", "cummin"):
+        _helper(state, "db_cum")
+        value = f"db_cum({x}, {string(func[3:])}, forward = {'TRUE' if forward else 'FALSE'})"
+    elif func == "cumcount":
+        value = "n() - row_number()" if forward else "row_number() - 1L"
+    elif func == "rank":
+        _helper(state, "db_rank")
+        value = f"db_rank({x}, {string(p['rank_method'])}, descending = {'TRUE' if p['descending'] else 'FALSE'})"
+    else:
+        _helper(state, "db_roll")
+        value = f"db_roll({x}, {int(p['size'])}, {func.split('_', 1)[1]}, {int(min_periods)}, " \
+                f"forward = {'TRUE' if forward else 'FALSE'})"
+    pieces = ["mutate(.db_row = row_number())"]
+    if p["order_by"]:
+        pieces.append(f"arrange({', '.join(ident(o) for o in p['order_by'])})")
+    if p["group_by"]:
+        pieces.append(f"group_by(across(all_of({strings(p['group_by'])})))")
+    pieces.append(f"mutate({ident(alias)} = {value})")
+    if p["group_by"]:
+        pieces.append("ungroup()")
+    pieces += ["arrange(.db_row)", "select(-.db_row)"]
     return pieces
 
 

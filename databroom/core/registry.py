@@ -592,7 +592,7 @@ def _signature(param_list: List[Param]) -> inspect.Signature:
 
 def preset(name: str, *, category: str, params: Sequence[Param], expand,
            summary: str, kind: str = TRANSFORM, example: Optional[Dict[str, Any]] = None,
-           order_sensitive: bool = False):
+           order_sensitive: bool = False, supports_output: bool = False):
     """
     Register a preset: a named configuration of base operations.
 
@@ -603,12 +603,14 @@ def preset(name: str, *, category: str, params: Sequence[Param], expand,
     defaults = {p.name: p.default for p in params if p.default is not REQUIRED}
 
     def impl(df, **kwargs):
+        kwargs.pop("output", None)
         return run_expansion(df, expand({**defaults, **kwargs}))
 
     impl.__name__ = name
     impl.__doc__ = summary
     return operation(name, category=category, params=params, kind=kind, summary=summary,
-                     expand=expand, example=example, order_sensitive=order_sensitive)(impl)
+                     expand=expand, example=example, order_sensitive=order_sensitive,
+                     supports_output=supports_output)(impl)
 
 
 def run_expansion(df, steps: List[Tuple[str, Dict[str, Any]]], datasets=None):
@@ -628,6 +630,7 @@ def expand_fully(name: str, params: Dict[str, Any]) -> List[Tuple[str, Dict[str,
     if not spec.is_preset:
         return [(spec.name, params)]
     filled = {**spec.defaults(), **params}
+    filled.pop("output", None)
     steps: List[Tuple[str, Dict[str, Any]]] = []
     for op_name, op_params in spec.expand(filled):
         steps.extend(expand_fully(op_name, op_params))

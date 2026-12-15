@@ -127,6 +127,8 @@ def _remove_n(step, state):
 
 @emitter.handles("select_columns")
 def _select(step, state):
+    if not step.resolved and step.params.get("columns") and not step.params.get("dtypes")             and step.params.get("pattern") is None:
+        step.resolved = {"columns": list(step.params["columns"])}
     if not step.resolved:
         raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
     cols = step.resolved["columns"]
@@ -283,3 +285,21 @@ def _concat(step, state):
     from databroom.core.backends.polars import multi
     from databroom.generators.emitters.pandas import concat_lines
     return concat_lines(step, state, multi)
+
+
+# ---------------------------------------------------------------------------
+# Aggregation and windows
+# ---------------------------------------------------------------------------
+
+@emitter.handles("aggregate")
+def _aggregate(step, state):
+    from databroom.core.backends.polars import groups
+    from databroom.generators.emitters.pandas import aggregate_lines
+    return aggregate_lines(step, state, groups)
+
+
+@emitter.handles("window")
+def _window(step, state):
+    from databroom.core.backends.polars import groups
+    from databroom.generators.emitters.pandas import window_lines
+    return window_lines(step, state, groups)

@@ -256,6 +256,8 @@ def _remove_n(step, state):
 @handles("select_columns")
 def _select_columns(step, state):
     columns, dtypes = _schema(step, state)
+    if not step.resolved and step.params.get("columns") and not step.params.get("dtypes")             and step.params.get("pattern") is None:
+        step.resolved = {"columns": list(step.params["columns"])}
     if not step.resolved:
         raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
     chosen = step.resolved["columns"]
@@ -748,6 +750,189 @@ def _concat(step, state):
     if p["source_column"]:
         new_dtypes[p["source_column"]] = "object"
     return Piece([sql], new_cols, new_dtypes)
+
+
+# ---------------------------------------------------------------------------
+# Aggregation and windows
+# ---------------------------------------------------------------------------
+
+def _num(x: str) -> str:
+    return f"CAST({x} AS FLOAT)"
+
+
+def _is_bool(dtypes, column) -> bool:
+    return str(dtypes.get(column) or "").lower() in ("bool", "boolean")
+
+
+def _agg_sql(a, dtypes, total_sql, extra_inner, idx):
+    func, col = a["func"], a.get("column")
+    x = sql_ident(col) if col else None
+    if func == "size":
+        return "COUNT(*)"
+    if func == "pct_rows":
+        return f"CAST(100 AS FLOAT) * COUNT(*) / NULLIF(({total_sql}), 0)"
+    if col and _is_bool(dtypes, col) and func in ("min", "max", "first", "last", "nunique"):
+        x = f"CAST({x} AS INT)"
+    if func == "count":
+        return f"COUNT({x})"
+    if func == "nunique":
+        if _is_text(dtypes, col):
+            return f"COUNT(DISTINCT HASHBYTES('SHA2_256', {x}))"
+        return f"COUNT(DISTINCT {x})"
+    if func == "sum":
+        return f"COALESCE(SUM({x}), 0)"
+    if func == "mean":
+        return f"AVG({_num(x)})"
+    if func in ("min", "max"):
+        ref = f"{x} {BIN}" if _is_text(dtypes, col) else x
+        return f"{func.upper()}({ref})"
+    if func in ("std", "var"):
+        return f"{'STDEV' if func == 'std' else 'VAR'}({x})"
+    if func == "n_null":
+        return f"COALESCE(SUM(CASE WHEN {x} IS NULL THEN 1 ELSE 0 END), 0)"
+    if func == "pct_null":
+        return f"CAST(100 AS FLOAT) * SUM(CASE WHEN {x} IS NULL THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0)"
+    if func == "weighted_mean":
+        w = sql_ident(a["weight"])
+        ok = f"{x} IS NOT NULL AND {w} IS NOT NULL"
+        return (f"SUM(CASE WHEN {ok} THEN {_num(x)} * {w} END) / "
+                f"NULLIF(SUM(CASE WHEN {ok} THEN {_num(w)} END), 0)")
+    if func == "median":
+        name = f"[_db_med_{idx}]"
+        extra_inner.append(("median", name, col))
+        return f"MIN({name})"
+    if func in ("first", "last"):
+        name = f"[_db_pos_{idx}]"
+        extra_inner.append((func, name, col))
+        return f"MAX(CASE WHEN {ROW} = {name} THEN {x} END)"
+    raise Unsupported(f"aggregation {func} has no SQL translation")
+
+
+@handles("aggregate")
+def _aggregate(step, state):
+    from databroom.generators.emitters.pandas import _normalized_aggs
+    columns, dtypes = _schema(step, state)
+    p = step.params
+    group = list(p["group_by"] or [])
+    aggs = _normalized_aggs(step)
+    partition = ("PARTITION BY " + ", ".join(i for g in group for i in _key(g, dtypes))) if group else ""
+    extra_inner = []
+    total_sql = f"SELECT COUNT(*) FROM {SRC}"
+    exprs = [(a["alias"], _agg_sql(a, dtypes, total_sql, extra_inner, i)) for i, a in enumerate(aggs)]
+    inner_items = ["*"]
+    for kind, name, col in extra_inner:
+        if kind == "median":
+            inner_items.append(f"PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY {sql_ident(col)}) OVER ({partition}) AS {name}")
+        else:
+            agg = "MIN" if kind == "first" else "MAX"
+            inner_items.append(f"{agg}(CASE WHEN {sql_ident(col)} IS NOT NULL THEN {ROW} END) OVER ({partition}) AS {name}")
+    source = f"(SELECT {', '.join(inner_items)} FROM {SRC}) AS t" if extra_inner else f"{SRC} AS t"
+    key_items = []
+    for g in group:
+        key_items.append(f"MIN({sql_ident(g)}) AS {sql_ident(g)}" if _is_text(dtypes, g) else sql_ident(g))
+    group_sql = ("\nGROUP BY " + ", ".join(i for g in group for i in _key(g, dtypes))) if group else ""
+    first = f"MIN({ROW})" if group else "1"
+    grouped = (f"SELECT {first} AS [_db_first], " + ", ".join(key_items + [f"{e} AS {sql_ident(a)}" for a, e in exprs])
+               + f"\nFROM {source}{group_sql}")
+    order = []
+    for c in p["sort_by"] or []:
+        order += [f"CASE WHEN {sql_ident(c)} IS NULL THEN 1 ELSE 0 END", sql_ident(c) + (" DESC" if p["descending"] else "")]
+    order.append("[_db_first]")
+    new_cols = group + [a["alias"] for a in aggs]
+    sql = (f"SELECT ROW_NUMBER() OVER (ORDER BY {', '.join(order)}) AS {ROW}, "
+           f"{', '.join(sql_ident(c) for c in new_cols)}\nINTO {DST}\nFROM ({grouped}) AS g;")
+    new_dtypes = {g: dtypes.get(g) for g in group}
+    for a in aggs:
+        new_dtypes[a["alias"]] = dtypes.get(a["column"]) if a["func"] in ("min", "max", "first", "last") else "float64"
+    return Piece([sql], new_cols, new_dtypes)
+
+
+def _window_order(order_by, dtypes, reverse=False):
+    items = []
+    for o in order_by or []:
+        ref = sql_ident(o)
+        null_flag = f"CASE WHEN {ref} IS NULL THEN 1 ELSE 0 END"
+        value = f"{ref} {BIN}" if _is_text(dtypes, o) else ref
+        items += [null_flag + (" DESC" if reverse else ""), value + (" DESC" if reverse else "")]
+    items.append(ROW + (" DESC" if reverse else ""))
+    return ", ".join(items)
+
+
+@handles("window")
+def _window(step, state):
+    from databroom.generators.emitters.pandas import window_params
+    columns, dtypes = _schema(step, state)
+    p = step.params
+    func, min_periods, alias = window_params(step)
+    col = p["column"]
+    x = sql_ident(col)
+    if _is_bool(dtypes, col):
+        x = f"CAST({x} AS INT)"
+    keys = [i for g in (p["group_by"] or []) for i in _key(g, dtypes)]
+    part = ("PARTITION BY " + ", ".join(keys) + " ") if keys else ""
+    order = _window_order(p["order_by"], dtypes)
+    forward = p["direction"] == "forward"
+    if func in ("sum", "mean", "median", "min", "max", "std", "var", "count", "size", "weighted_mean"):
+        over = f"OVER ({part.strip()})"
+        if func == "median":
+            value = f"PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY {x}) {over}"
+        elif func == "weighted_mean":
+            w = sql_ident(p["weight"])
+            ok = f"{x} IS NOT NULL AND {w} IS NOT NULL"
+            value = (f"SUM(CASE WHEN {ok} THEN {_num(x)} * {w} END) {over} / "
+                     f"NULLIF(SUM(CASE WHEN {ok} THEN {_num(w)} END) {over}, 0)")
+        else:
+            agg = {"sum": f"COALESCE(SUM({x}) {over}, 0)", "mean": f"AVG({_num(x)}) {over}",
+                   "min": f"MIN({x} {BIN if _is_text(dtypes, col) else ''}) {over}",
+                   "max": f"MAX({x} {BIN if _is_text(dtypes, col) else ''}) {over}",
+                   "std": f"STDEV({x}) {over}", "var": f"VAR({x}) {over}",
+                   "count": f"COUNT({x}) {over}", "size": f"COUNT(*) {over}"}
+            value = agg[func]
+    elif func == "nunique":
+        raise Unsupported("distinct counts over windows are not available in SQL Server")
+    elif func in ("shift", "diff", "pct_change"):
+        n = int(p["periods"])
+        prev = f"{'LAG' if n >= 0 else 'LEAD'}({x}, {abs(n)}) OVER ({part}ORDER BY {order})"
+        value = {"shift": prev, "diff": f"({x} - {prev})",
+                 "pct_change": f"({_num(x)} / NULLIF({prev}, 0) - 1)"}[func]
+    elif func in ("cumsum", "cummax", "cummin"):
+        agg = {"cumsum": "SUM", "cummax": "MAX", "cummin": "MIN"}[func]
+        ordering = _window_order(p["order_by"], dtypes, reverse=forward)
+        value = (f"CASE WHEN {x} IS NULL THEN NULL ELSE {agg}({_num(x) if func == 'cumsum' else x}) "
+                 f"OVER ({part}ORDER BY {ordering} ROWS UNBOUNDED PRECEDING) END")
+    elif func == "cumcount":
+        ordering = _window_order(p["order_by"], dtypes, reverse=forward)
+        value = f"ROW_NUMBER() OVER ({part}ORDER BY {ordering}) - 1"
+    elif func == "rank":
+        null_flag = f"CASE WHEN {x} IS NULL THEN 1 ELSE 0 END"
+        val = f"{x} {BIN}" if _is_text(dtypes, col) else x
+        direction = " DESC" if p["descending"] else ""
+        rpart = "PARTITION BY " + ", ".join(keys + [null_flag])
+        tie = "PARTITION BY " + ", ".join(keys + _key(col, dtypes))
+        method = p["rank_method"]
+        if method == "min":
+            r = f"RANK() OVER ({rpart} ORDER BY {val}{direction})"
+        elif method == "dense":
+            r = f"DENSE_RANK() OVER ({rpart} ORDER BY {val}{direction})"
+        elif method == "first":
+            r = f"ROW_NUMBER() OVER ({rpart} ORDER BY {val}{direction}, {order})"
+        elif method == "max":
+            r = f"(RANK() OVER ({rpart} ORDER BY {val}{direction}) + COUNT(*) OVER ({tie}) - 1)"
+        else:
+            r = f"(RANK() OVER ({rpart} ORDER BY {val}{direction}) + (COUNT(*) OVER ({tie}) - 1) / 2.0)"
+        value = f"CASE WHEN {x} IS NULL THEN NULL ELSE CAST({r} AS FLOAT) END"
+    else:  # rolling
+        size = int(p["size"])
+        frame = (f"ROWS BETWEEN CURRENT ROW AND {size - 1} FOLLOWING" if forward
+                 else f"ROWS BETWEEN {size - 1} PRECEDING AND CURRENT ROW")
+        op = func.split("_", 1)[1]
+        agg = {"sum": f"SUM({_num(x)})", "mean": f"AVG({_num(x)})", "min": f"MIN({x})", "max": f"MAX({x})"}[op]
+        over = f"OVER ({part}ORDER BY {order} {frame})"
+        value = f"CASE WHEN COUNT({x}) {over} >= {int(min_periods)} THEN {agg} {over} END"
+    new = columns if alias in columns else columns + [alias]
+    new_dtypes = dict(dtypes)
+    new_dtypes[alias] = "int64" if func in ("cumcount", "count", "size") else "float64"
+    return Piece([_select(new, {alias: value})], new, new_dtypes)
 
 
 # ---------------------------------------------------------------------------

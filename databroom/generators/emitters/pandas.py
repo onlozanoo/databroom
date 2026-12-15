@@ -136,6 +136,8 @@ def _remove_n(step, state):
 
 @emitter.handles("select_columns")
 def _select(step, state):
+    if not step.resolved and step.params.get("columns") and not step.params.get("dtypes")             and step.params.get("pattern") is None:
+        step.resolved = {"columns": list(step.params["columns"])}
     if not step.resolved:
         raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
     cols = step.resolved["columns"]
@@ -340,3 +342,54 @@ def _join(step, state):
 def _concat(step, state):
     from databroom.core.backends.pandas import multi
     return concat_lines(step, state, multi)
+
+
+# ---------------------------------------------------------------------------
+# Aggregation and windows (shared by the pandas and polars emitters)
+# ---------------------------------------------------------------------------
+
+def _normalized_aggs(step: Step):
+    """Aggregations with default aliases filled (same rules as the engine)."""
+    from databroom.core.ops.aggregation import NO_COLUMN_AGGS
+    out = []
+    for a in step.params["aggs"]:
+        func, column = a["func"], a.get("column")
+        alias = a.get("alias") or (func if func in NO_COLUMN_AGGS else f"{column}_{func}")
+        out.append({"column": column, "func": func, "alias": alias, "weight": a.get("weight")})
+    return out
+
+
+def window_params(step: Step):
+    p = step.params
+    func = p["func"]
+    min_periods = p["min_periods"] or (p["size"] if func.startswith("rolling_") else 1)
+    alias = p["alias"] or f"{p['column']}_{func}"
+    return func, min_periods, alias
+
+
+def aggregate_lines(step: Step, state: EmitState, module) -> List[str]:
+    p = step.params
+    _inline(state, module.aggregate)
+    return [f"{DST} = aggregate({SRC}, {p['group_by']!r}, {_normalized_aggs(step)!r}, "
+            f"{p['sort_by']!r}, {p['descending']!r})"]
+
+
+def window_lines(step: Step, state: EmitState, module) -> List[str]:
+    p = step.params
+    func, min_periods, alias = window_params(step)
+    _inline(state, module.window)
+    return [f"{DST} = window({SRC}, {p['column']!r}, {func!r}, {alias!r}, {p['group_by']!r}, "
+            f"{p['order_by']!r}, {p['descending']!r}, {p['periods']!r}, {p['size']!r}, {min_periods!r}, "
+            f"{p['direction']!r}, {p['rank_method']!r}, {p['weight']!r})"]
+
+
+@emitter.handles("aggregate")
+def _aggregate(step, state):
+    from databroom.core.backends.pandas import groups
+    return aggregate_lines(step, state, groups)
+
+
+@emitter.handles("window")
+def _window(step, state):
+    from databroom.core.backends.pandas import groups
+    return window_lines(step, state, groups)
