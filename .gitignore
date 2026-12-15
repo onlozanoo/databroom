@@ -1,7 +1,7 @@
 .gitignore
 .claude
 .github
-docs
+/docs/_build/
 examples   
 .env
 .env.*
@@ -20,7 +20,7 @@ build*
 dist/
 databroom.egg-info/
 test_env/
-test*
+/test_*
 generated*.py
 README_PYPI.md
 venv/
