@@ -58,6 +58,17 @@ def test_catalog_form_shows_validation_errors():
     assert at.session_state.broom.get_history() == []
 
 
+@pytest.mark.gui
+def test_current_data_headers_show_dtypes():
+    at = AppTest.from_function(_app, default_timeout=60)
+    at.run()
+    assert not at.exception
+    headers = [list(df.value.columns) for df in at.dataframe]
+    assert ["a (float64)", "b (object)"] in headers
+    # the real data keeps its column names
+    assert list(at.session_state.broom.get_df().columns) == ["a", "b"]
+
+
 def _main_app():
     from databroom.gui.app import main
 

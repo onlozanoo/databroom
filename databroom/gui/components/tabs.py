@@ -144,8 +144,12 @@ def _render_current_data_tab():
     with col4:
         st.metric(t("Memory Usage"), eng.format_size(eng.memory_bytes(current_df)))
     
-    # Display DataFrame (capped so large data stays responsive)
-    st.dataframe(eng.to_pandas(eng.head(current_df, DISPLAY_ROWS)), use_container_width=True, height=400)
+    # Display DataFrame (capped so large data stays responsive), with each column's
+    # engine-native dtype in its header. Only this preview copy is relabeled.
+    display_df = eng.to_pandas(eng.head(current_df, DISPLAY_ROWS))
+    display_df.columns = [f"{name} ({dtype})"
+                          for name, dtype in zip(display_df.columns, eng.column_dtypes(current_df))]
+    st.dataframe(display_df, use_container_width=True, height=400)
     if n_rows > DISPLAY_ROWS:
         st.caption(t("Showing the first {shown} of {total} rows. Downloads include every row.",
                      shown=f"{DISPLAY_ROWS:,}", total=f"{n_rows:,}"))

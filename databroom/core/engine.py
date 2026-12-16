@@ -9,7 +9,7 @@ base does not need to care which one it is holding.
 """
 
 import os
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 import polars as pl
@@ -264,6 +264,11 @@ def dtype_summary(df) -> Dict[str, int]:
         key = str(dtype)
         summary[key] = summary.get(key, 0) + 1
     return summary
+
+
+def column_dtypes(df) -> List[str]:
+    """One dtype string per column, in column order (engine-native names)."""
+    return [str(dtype) for dtype in (df.dtypes if is_polars(df) else list(df.dtypes))]
 
 
 def replace_columns(df, sub):
