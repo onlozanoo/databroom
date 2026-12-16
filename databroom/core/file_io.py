@@ -11,6 +11,7 @@ LoadReport.fallback_used) so it can suggest saving the Parquet for next time.
 """
 
 import atexit
+import csv
 import io
 import json
 import os
@@ -44,6 +45,11 @@ EXTENSION_TO_TYPE = {
     ".pickle": "pickle",
 }
 PARQUET_COMPRESSIONS = ("zstd", "snappy", "gzip", "lz4", "brotli", "none")
+
+# Delimited text: .csv keeps pandas' default (comma) unless a separator is given;
+# .tsv defaults to tab; .txt has no convention, so its separator is detected.
+SNIFF_DELIMITERS = ",;\t|"
+_SEPARATOR_KEYS = ("sep", "delimiter", "separator")
 
 _TEMP_DIR = Path(tempfile.gettempdir()) / "databroom"
 _temp_files: List[Path] = []
@@ -89,6 +95,7 @@ class LoadReport:
     fallback_used: bool = False
     fallback_reason: Optional[str] = None
     temp_parquet_path: Optional[str] = None
+    separator: Optional[str] = None  # delimited text only: the separator actually used
 
     @property
     def size_label(self) -> str:
@@ -141,6 +148,78 @@ def _rewind(source: Any) -> None:
             source.seek(0)
         except Exception:
             pass
+
+
+def _peek(source: Any, peek_bytes: int) -> bytes:
+    """Read the first bytes of a path or file-like object (the object is rewound)."""
+    if hasattr(source, "read"):
+        _rewind(source)
+        head = source.read(peek_bytes)
+        _rewind(source)
+    else:
+        with open(os.fspath(source), "rb") as handle:
+            head = handle.read(peek_bytes)
+    return head.encode("utf-8") if isinstance(head, str) else head
+
+
+def is_delimited(name: Optional[str]) -> bool:
+    """True for delimited text files (.csv, .tsv, .txt)."""
+    return bool(name) and EXTENSION_TO_TYPE.get(Path(name).suffix.lower()) == "csv"
+
+
+def sniff_separator(source: Any, default: str = ",", peek_bytes: int = 64 * 1024) -> str:
+    """
+    Detect the separator of a delimited text file from its first lines.
+
+    Only the common separators (comma, semicolon, tab, pipe) are considered;
+    ``default`` is returned when none of them is consistent.
+    """
+    try:
+        head = _peek(source, peek_bytes)
+    except OSError:
+        return default
+    text = head.decode("utf-8", errors="ignore").lstrip("﻿")
+    lines = text.splitlines()
+    if len(head) >= peek_bytes and len(lines) > 1:
+        lines = lines[:-1]  # the last line may be cut in the middle
+    sample = "\n".join(line for line in lines[:50] if line.strip())
+    if not sample:
+        return default
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=SNIFF_DELIMITERS).delimiter
+    except csv.Error:
+        # One line or irregular quoting: use the separator that appears most in the header
+        counts = {sep: lines[0].count(sep) for sep in SNIFF_DELIMITERS}
+        best = max(counts, key=counts.get)
+        return best if counts[best] else default
+
+
+def _given_separator(kwargs: Dict[str, Any]) -> Optional[str]:
+    for key in _SEPARATOR_KEYS:
+        if kwargs.get(key) is not None:
+            return kwargs[key]
+    return None
+
+
+def default_separator(source: Any) -> Optional[str]:
+    """Separator to use for a delimited file when none is given (None = pandas default, comma)."""
+    ext = Path(source_name(source) or "").suffix.lower()
+    if ext == ".tsv":
+        return "\t"
+    if ext == ".txt":
+        return sniff_separator(source)
+    return None
+
+
+def _with_default_separator(source: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """Add the separator of a .tsv / .txt file to CSV read kwargs when the caller gave none."""
+    if _given_separator(kwargs) is not None:
+        return kwargs
+    sep = default_separator(source)
+    if sep is None or sep == ",":
+        return kwargs
+    debug_log(f"Separator {sep!r} used for {source_name(source)}", "IO")
+    return {**kwargs, "sep": sep}
 
 
 def _cleanup_temp_files() -> None:
@@ -317,15 +396,7 @@ def _peek_json_layout(source: Any, peek_bytes: int = 1 << 20) -> str:
     layouts). polars only reads the first two correctly; it parses a single
     object as one row of structs, so 'object' must go through pandas.
     """
-    if hasattr(source, "read"):
-        _rewind(source)
-        head = source.read(peek_bytes)
-        _rewind(source)
-    else:
-        with open(os.fspath(source), "rb") as handle:
-            head = handle.read(peek_bytes)
-    if isinstance(head, str):
-        head = head.encode("utf-8")
+    head = _peek(source, peek_bytes)
     text = head.decode("utf-8", errors="ignore").lstrip("﻿ \t\r\n")
     if text.startswith("["):
         return "array"
@@ -404,6 +475,8 @@ def read_file(
     if file_type not in SUPPORTED_FILE_TYPES:
         raise ValueError(f"Unsupported file type: {file_type}")
     trust_pickle = kwargs.pop("trust_pickle", False)
+    if file_type == "csv":
+        kwargs = _with_default_separator(source, kwargs)
 
     selected, reason, size_bytes = eng.select_engine(source, engine, threshold_mb)
     report = LoadReport(
@@ -412,6 +485,7 @@ def read_file(
         file_type=file_type,
         size_bytes=size_bytes,
         source_name=source_name(source),
+        separator=(_given_separator(kwargs) or ",") if file_type == "csv" else None,
     )
 
     if file_type == "pickle":
@@ -554,6 +628,9 @@ def convert_to_parquet(
     codec = _parquet_compression(compression)
     selected, reason, _ = eng.select_engine(input_path, engine, threshold_mb)
     debug_log(f"convert_to_parquet: {input_path} -> {output_path} using {selected} ({reason})", "IO")
+
+    if file_type == "csv":
+        read_kwargs = _with_default_separator(input_path, read_kwargs)
 
     if selected == eng.POLARS and file_type == "csv":
         try:

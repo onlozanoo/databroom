@@ -20,14 +20,22 @@ library({{ lib }})
 {% endfor %}
 {% endif %}
 # Load your dataset
+{% if csv_sep %}
+df_original <- read_delim("{{ filename or 'your_data_file.csv' }}", delim = {{ csv_sep | pyrepr }}, show_col_types = FALSE)
+{% else %}
 df_original <- read_csv("{{ filename or 'your_data_file.csv' }}", show_col_types = FALSE)
+{% endif %}
 cat("Original shape:", nrow(df_original), "rows x", ncol(df_original), "columns\n")
 {% if datasets %}
 
 # Named datasets used by multi-table operations (adjust the paths if needed)
 datasets <- list()
 {% for alias, source in datasets.items() %}
+{% if source | source_sep %}
+datasets[["{{ alias }}"]] <- read_delim("{{ (source or {}).get('path') or (alias ~ '.csv') }}", delim = {{ source | source_sep | pyrepr }}, show_col_types = FALSE)
+{% else %}
 datasets[["{{ alias }}"]] <- read_csv("{{ (source or {}).get('path') or (alias ~ '.csv') }}", show_col_types = FALSE)
+{% endif %}
 {% endfor %}
 {% else %}
 datasets <- list()

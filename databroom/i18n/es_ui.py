@@ -31,7 +31,7 @@ Upload a data file using the sidebar to get started with cleaning your DataFrame
 - **Operation catalog** - Selection, cleaning, joins, aggregation, time series, transformations and validation
 
 ### Supported File Types:
-- CSV files (`.csv`)
+- CSV and delimited text files (`.csv`, `.tsv`, `.txt`) - comma, semicolon, tab, pipe or a custom separator
 - Excel files (`.xlsx`, `.xls`)
 - JSON files (`.json`)
 - Parquet files (`.parquet`)
@@ -57,7 +57,7 @@ Carga un archivo de datos desde la barra lateral para empezar a limpiar tu DataF
 - **Catálogo de operaciones** - Selección, limpieza, cruces, agregación, series temporales, transformaciones y validación
 
 ### Tipos de archivo admitidos:
-- Archivos CSV (`.csv`)
+- Archivos CSV y de texto delimitado (`.csv`, `.tsv`, `.txt`) - coma, punto y coma, tabulador, barra vertical o un separador personalizado
 - Archivos Excel (`.xlsx`, `.xls`)
 - Archivos JSON (`.json`)
 - Archivos Parquet (`.parquet`)
@@ -114,8 +114,9 @@ Carga un archivo de datos desde la barra lateral para empezar a limpiar tu DataF
     # ----------------------------------------------------------------------
     "Data Upload": "Carga de datos",
     "Choose a file": "Elige un archivo",
-    "Upload CSV, Excel, JSON, Parquet or pickle files (pickle only after confirming you trust it). Files of 50 MB or more are processed with polars automatically. Uploads are held in memory; start the GUI with `databroom gui --max-upload-mb N` to change the size limit.":
-        "Carga archivos CSV, Excel, JSON, Parquet o pickle (pickle solo tras confirmar que confías en él). Los "
+    "Upload CSV / TXT / TSV, Excel, JSON, Parquet or pickle files (pickle only after confirming you trust it). Text files are read as delimited data and their separator is detected. Files of 50 MB or more are processed with polars automatically. Uploads are held in memory; start the GUI with `databroom gui --max-upload-mb N` to change the size limit.":
+        "Carga archivos CSV / TXT / TSV, Excel, JSON, Parquet o pickle (pickle solo tras confirmar que confías en "
+        "él). Los archivos de texto se leen como datos delimitados y su separador se detecta automáticamente. Los "
         "archivos de 50 MB o más se procesan con polars automáticamente. Los archivos cargados se guardan en "
         "memoria; inicia la GUI con `databroom gui --max-upload-mb N` para cambiar el límite de tamaño.",
     "Loaded: {name}": "Cargado: {name}",
@@ -137,6 +138,19 @@ Carga un archivo de datos desde la barra lateral para empezar a limpiar tu DataF
         "pandas se usa para archivos pequeños y polars para los grandes (≥ 50 MB). Cámbialo aquí si necesitas "
         "un motor concreto.",
     "Separator": "Separador",
+    "Comma (,)": "Coma (,)",
+    "Semicolon (;)": "Punto y coma (;)",
+    "Tab": "Tabulador",
+    "Pipe (|)": "Barra vertical (|)",
+    "Space": "Espacio",
+    "Custom...": "Personalizado...",
+    "Character between the values of a row. It is detected from the first lines of the file.":
+        "Carácter que separa los valores de una fila. Se detecta a partir de las primeras líneas del archivo.",
+    "Custom separator": "Separador personalizado",
+    "A single character, for example ~ or ^. Type \\t for tab.":
+        "Un solo carácter, por ejemplo ~ o ^. Escribe \\t para el tabulador.",
+    "Type the separator: a single character (\\t for tab).":
+        "Escribe el separador: un solo carácter (\\t para el tabulador).",
     "Encoding": "Codificación",
     "Sheet": "Hoja",
     "Data loaded successfully!": "¡Datos cargados correctamente!",

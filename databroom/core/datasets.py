@@ -63,7 +63,11 @@ class DatasetRegistry:
         df, report = file_io.read_file(full_path, file_type=file_type, engine=engine,
                                        trust_pickle=trust_pickle, **read_options)
         # trust_pickle is never saved: a pipeline file cannot grant it
-        source = {"path": path, "file_type": report.file_type, "read_options": dict(read_options)}
+        saved_options = dict(read_options)
+        if report.separator and report.separator != "," and not any(
+                saved_options.get(key) is not None for key in ("sep", "delimiter", "separator")):
+            saved_options["sep"] = report.separator  # detected (.tsv / .txt): keep it for replays and code
+        source = {"path": path, "file_type": report.file_type, "read_options": saved_options}
         return self.add(alias, df, source=source)
 
     def register_anonymous(self, df) -> str:

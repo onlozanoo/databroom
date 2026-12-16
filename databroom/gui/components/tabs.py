@@ -408,10 +408,11 @@ def _render_export_code_tab():
 
     filename = st.session_state.get('uploaded_file_name') or "your_data_file.csv"
     engine_choice = st.session_state.get('engine_choice', 'auto')
+    csv_sep = broom.load_report.separator if broom.load_report else None
     try:
         script = generator.render_script(data_filename=filename,
                                          engine=engine_choice if engine_choice != 'auto' else None,
-                                         strict=False)
+                                         strict=False, csv_sep=csv_sep)
     except Exception as e:
         debug_log(f"Error generating {label} code: {e}", "GUI")
         st.error(t("Error generating {language} code: {error}", language=label, error=e))

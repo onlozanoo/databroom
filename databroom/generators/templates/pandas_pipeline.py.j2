@@ -21,8 +21,8 @@ import pandas as pd
 
 {% endif %}
 
-def read_data(path):
-    """Read a CSV / Excel / JSON / Parquet file with pandas."""
+def read_data(path, sep=","):
+    """Read a CSV / TXT / Excel / JSON / Parquet file with pandas (sep: delimited text only)."""
     lower = path.lower()
     if lower.endswith((".xlsx", ".xls")):
         return pd.read_excel(path)
@@ -30,14 +30,14 @@ def read_data(path):
         return pd.read_json(path, lines=lower.endswith((".ndjson", ".jsonl")))
     if lower.endswith((".parquet", ".pq")):
         return pd.read_parquet(path)
-    return pd.read_csv(path)
+    return pd.read_csv(path, sep=sep)
 
 
-df = read_data("{{ filename or 'your_data_file.csv' }}")
+df = read_data("{{ filename or 'your_data_file.csv' }}"{% if csv_sep %}, sep={{ csv_sep | pyrepr }}{% endif %})
 df_original = df.copy()
 datasets = {}
 {% for alias, source in datasets.items() %}
-datasets["{{ alias }}"] = read_data("{{ (source or {}).get('path') or (alias ~ '.csv') }}")
+datasets["{{ alias }}"] = read_data("{{ (source or {}).get('path') or (alias ~ '.csv') }}"{% if source | source_sep %}, sep={{ source | source_sep | pyrepr }}{% endif %})
 {% endfor %}
 
 {{ steps }}

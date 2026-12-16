@@ -94,7 +94,7 @@ Upload a data file using the sidebar to get started with cleaning your DataFrame
 - **Operation catalog** - Selection, cleaning, joins, aggregation, time series, transformations and validation
 
 ### Supported File Types:
-- CSV files (`.csv`)
+- CSV and delimited text files (`.csv`, `.tsv`, `.txt`) - comma, semicolon, tab, pipe or a custom separator
 - Excel files (`.xlsx`, `.xls`)
 - JSON files (`.json`)
 - Parquet files (`.parquet`)

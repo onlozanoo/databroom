@@ -57,6 +57,16 @@ LANGUAGE_LABELS = {
 }
 
 
+def _source_sep(source: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Non-comma separator saved in a dataset source's read options (None otherwise)."""
+    options = (source or {}).get("read_options") or {}
+    for key in ("sep", "delimiter", "separator"):
+        value = options.get(key)
+        if value not in (None, "", ","):
+            return value
+    return None
+
+
 def resolve_language(language: str) -> str:
     key = str(language).strip().lower()
     if key not in LANGUAGE_ALIASES:
@@ -154,12 +164,17 @@ class CodeGenerator:
         """
         body, state = self.translate(strict=strict)
         env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)), trim_blocks=True, lstrip_blocks=True)
+        env.filters["pyrepr"] = repr
+        env.filters["source_sep"] = _source_sep
         template = env.get_template(self.module.TEMPLATE)
+        # Separator of a delimited data file that is not comma separated (";", "\t", ...)
+        csv_sep = options.pop("csv_sep", None)
         context = {
             "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "steps": body,
             "filename": data_filename,
             "engine": engine,
+            "csv_sep": csv_sep if csv_sep not in (None, "", ",") else None,
             "datasets": state.datasets,
             "helpers": state.helpers,
             "libraries": state.libraries,

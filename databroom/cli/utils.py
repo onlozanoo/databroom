@@ -156,7 +156,9 @@ def generate_and_save_code(broom: Broom, output_path: str, language: str,
         generator = CodeGenerator(language=language)
         generator.load_history(broom.get_history(), datasets=broom.pipeline.datasets.sources())
         pinned_engine = broom.engine if broom.load_report and broom.load_report.reason.startswith("engine forced") else None
-        generator.export_code(output_path, data_filename=data_file, engine=pinned_engine, strict=strict)
+        csv_sep = broom.load_report.separator if broom.load_report else None
+        generator.export_code(output_path, data_filename=data_file, engine=pinned_engine, strict=strict,
+                              csv_sep=csv_sep)
         console.print(MESSAGES['saved_code'].format(path=output_path), style="green")
         return True
     except UntranslatableStepError as e:
