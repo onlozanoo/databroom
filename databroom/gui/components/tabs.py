@@ -18,6 +18,7 @@ from databroom.core import engine as eng
 from databroom.core import file_io
 from databroom.core.debug_logger import debug_log
 from databroom.generators.base import CodeGenerator
+from databroom.gui.utils.i18n import t
 
 DISPLAY_ROWS = 1000
 PROFILING_MAX_ROWS = 100_000
@@ -67,10 +68,10 @@ def _format_operation_summary(operation) -> str:
                 if len(value) <= 3:
                     params.append(f"{key}: {value}")
                 else:
-                    params.append(f"{key}: [{len(value)} items]")
+                    params.append(f"{key}: [" + t("{n} items", n=len(value)) + "]")
             elif isinstance(value, dict):
                 text = ", ".join(f"{k}: {v}" for k, v in value.items())
-                params.append(f"{key}: {{{text if len(text) <= 60 else str(len(value)) + ' items'}}}")
+                params.append(f"{key}: {{{text if len(text) <= 60 else t('{n} items', n=len(value))}}}")
     
     param_str = f" ({', '.join(params)})" if params else ""
     
@@ -93,8 +94,9 @@ def _format_operation_summary(operation) -> str:
 
 def render_data_tabs():
     """Render all data display tabs."""
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(["📊 Current Data", "📝 History & Pipeline", "🔍 Data Info",
-                                                  "💾 Export Code", "✅ Validation & Datasets", "🎓 Aprende"])
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(["📊 " + t("Current Data"), "📝 " + t("History & Pipeline"),
+                                                  "🔍 " + t("Data Info"), "💾 " + t("Export Code"),
+                                                  "✅ " + t("Validation & Datasets"), "🎓 " + t("Learn")])
     
     # Track tab interactions
     if st.session_state.get('current_tab') != tab1:
@@ -127,25 +129,26 @@ def _render_current_data_tab():
 
     title_col, engine_col = st.columns([4, 1])
     with title_col:
-        st.subheader("Current DataFrame")
+        st.subheader(t("Current DataFrame"))
     with engine_col:
-        st.markdown(f"⚙️ Engine: **{broom.engine}**")
+        st.markdown("⚙️ " + t("Engine: **{engine}**", engine=broom.engine))
     
     # Show basic stats
     col1, col2, col3, col4 = st.columns(4)
     with col1:
-        st.metric("Rows", f"{n_rows:,}")
+        st.metric(t("Rows"), f"{n_rows:,}")
     with col2:
-        st.metric("Columns", n_cols)
+        st.metric(t("Columns"), n_cols)
     with col3:
-        st.metric("Missing %", f"{eng.percent_missing(current_df):.1f}%")
+        st.metric(t("Missing %"), f"{eng.percent_missing(current_df):.1f}%")
     with col4:
-        st.metric("Memory Usage", eng.format_size(eng.memory_bytes(current_df)))
+        st.metric(t("Memory Usage"), eng.format_size(eng.memory_bytes(current_df)))
     
     # Display DataFrame (capped so large data stays responsive)
     st.dataframe(eng.to_pandas(eng.head(current_df, DISPLAY_ROWS)), use_container_width=True, height=400)
     if n_rows > DISPLAY_ROWS:
-        st.caption(f"Showing the first {DISPLAY_ROWS:,} of {n_rows:,} rows. Downloads include every row.")
+        st.caption(t("Showing the first {shown} of {total} rows. Downloads include every row.",
+                     shown=f"{DISPLAY_ROWS:,}", total=f"{n_rows:,}"))
     
     # Download cleaned data
     if len(st.session_state.cleaning_history) > 0:
@@ -176,14 +179,14 @@ def _render_cleaned_downloads(current_df):
             elif cached and cached[0] == version:
                 data = cached[1]
             else:
-                if st.button(f"⚙️ Prepare {label} download", use_container_width=True, key=f"prepare_{label}"):
-                    with st.spinner(f"Building {label} file..."):
+                if st.button("⚙️ " + t("Prepare {format} download", format=label), use_container_width=True, key=f"prepare_{label}"):
+                    with st.spinner(t("Building {format} file...", format=label)):
                         prepared[label] = (version, serialize(current_df))
                         st.session_state['prepared_downloads'] = prepared
                     st.rerun()
                 continue
             st.download_button(
-                label=f"📥 Download Cleaned {label}",
+                label="📥 " + t("Download Cleaned {format}", format=label),
                 data=data,
                 file_name=file_name,
                 mime=mime,
@@ -191,21 +194,21 @@ def _render_cleaned_downloads(current_df):
                 key=f"download_cleaned_{label}",
             )
     if not eager:
-        st.caption("Large dataset: download files are built on request.")
+        st.caption(t("Large dataset: download files are built on request."))
 
 def _render_history_tab():
     """Render the cleaning history tab."""
-    st.subheader("Cleaning History")
+    st.subheader(t("Cleaning History"))
 
     # Pipeline upload and run section
     st.markdown("---")
-    st.subheader("Run Saved Pipeline")
+    st.subheader(t("Run Saved Pipeline"))
 
     # File uploader for pipeline JSON
     pipeline_file = st.file_uploader(
-        "Upload Pipeline JSON File",
+        t("Upload Pipeline JSON File"),
         type=['json'],
-        help="Upload a saved pipeline JSON file to run on current data",
+        help=t("Upload a saved pipeline JSON file to run on current data"),
         key="pipeline_uploader"
     )
 
@@ -218,21 +221,21 @@ def _render_history_tab():
                 pipeline_data = migrate(json.load(pipeline_file))
                 st.session_state.uploaded_pipeline = pipeline_data
                 st.session_state.uploaded_pipeline_name = pipeline_file.name
-                st.success(f"✅ Pipeline loaded: {pipeline_file.name}")
-                st.info(f"Contains {len(pipeline_data['steps'])} operations")
+                st.success("✅ " + t("Pipeline loaded: {name}", name=pipeline_file.name))
+                st.info(t("Contains {n} operations", n=len(pipeline_data['steps'])))
                 needed = [a for a in pipeline_data.get('datasets', {}) if a not in st.session_state.broom.datasets]
                 if needed:
-                    st.warning("Register these datasets in the sidebar before running it: " + ", ".join(needed))
+                    st.warning(t("Register these datasets in the sidebar before running it: {names}", names=", ".join(needed)))
             except Exception as e:
-                st.error(f"Error loading pipeline: {e}")
+                st.error(t("Error loading pipeline: {error}", error=e))
                 st.session_state.uploaded_pipeline = None
                 st.session_state.uploaded_pipeline_name = None
 
     # Run Pipeline button
     if st.session_state.get('uploaded_pipeline') and st.session_state.broom:
         if st.button(
-            "🚀 Run Pipeline",
-            help="Execute the loaded pipeline on current data",
+            "🚀 " + t("Run Pipeline"),
+            help=t("Execute the loaded pipeline on current data"),
             use_container_width=True,
             type="primary",
             key="run_pipeline_btn"
@@ -246,22 +249,22 @@ def _render_history_tab():
                 from databroom.gui.utils.session import sync_history
                 sync_history()
 
-                st.success("✅ Pipeline executed successfully!")
-                st.info(f"Applied {len(loaded_history['steps'])} operations")
+                st.success("✅ " + t("Pipeline executed successfully!"))
+                st.info(t("Applied {n} operations", n=len(loaded_history['steps'])))
                 st.rerun()
 
             except Exception as e:
-                st.error(f"Error executing pipeline: {e}")
+                st.error(t("Error executing pipeline: {error}", error=e))
     elif st.session_state.get('uploaded_pipeline') and not st.session_state.broom:
-        st.warning("Load data first before running a pipeline")
+        st.warning(t("Load data first before running a pipeline"))
     elif not st.session_state.get('uploaded_pipeline'):
-        st.info("Upload a pipeline JSON file to run it")
+        st.info(t("Upload a pipeline JSON file to run it"))
 
     st.markdown("---")
 
     # Save Pipeline section
     st.markdown("---")
-    st.subheader("💾 Save Current Pipeline")
+    st.subheader("💾 " + t("Save Current Pipeline"))
 
     # Save pipeline button
     if st.session_state.broom and len(st.session_state.cleaning_history) > 0:
@@ -269,16 +272,16 @@ def _render_history_tab():
 
         with col1:
             pipeline_filename = st.text_input(
-                "Pipeline filename:",
+                t("Pipeline filename:"),
                 value="cleaning_pipeline.json",
-                help="Name for the pipeline JSON file",
+                help=t("Name for the pipeline JSON file"),
                 key="pipeline_filename"
             )
 
         with col2:
             if st.button(
-                "💾 Save Pipeline",
-                help="Save the current cleaning operations as a reusable pipeline",
+                "💾 " + t("Save Pipeline"),
+                help=t("Save the current cleaning operations as a reusable pipeline"),
                 use_container_width=True,
                 type="secondary",
                 key="save_pipeline_btn"
@@ -288,37 +291,37 @@ def _render_history_tab():
                     success = st.session_state.broom.save_pipeline(pipeline_filename)
 
                     if success:
-                        st.success(f"✅ Pipeline saved as: {pipeline_filename}")
-                        st.info(f"Contains {len(st.session_state.cleaning_history)} operations")
+                        st.success("✅ " + t("Pipeline saved as: {name}", name=pipeline_filename))
+                        st.info(t("Contains {n} operations", n=len(st.session_state.cleaning_history)))
 
                         # Provide download link
                         try:
                             with open(pipeline_filename, 'r') as f:
                                 pipeline_content = f.read()
                             st.download_button(
-                                label="📥 Download Pipeline File",
+                                label="📥 " + t("Download Pipeline File"),
                                 data=pipeline_content,
                                 file_name=pipeline_filename,
                                 mime="application/json",
-                                help="Download the pipeline JSON file"
+                                help=t("Download the pipeline JSON file")
                             )
                         except Exception as e:
-                            st.warning(f"Pipeline saved but download preparation failed: {e}")
+                            st.warning(t("Pipeline saved but download preparation failed: {error}", error=e))
                     else:
-                        st.error(f"❌ Failed to save pipeline to: {pipeline_filename}")
+                        st.error("❌ " + t("Failed to save pipeline to: {name}", name=pipeline_filename))
 
                 except Exception as e:
-                    st.error(f"Error saving pipeline: {e}")
+                    st.error(t("Error saving pipeline: {error}", error=e))
     elif not st.session_state.broom:
-        st.info("Load data first before saving a pipeline")
+        st.info(t("Load data first before saving a pipeline"))
     else:
-        st.info("Perform some cleaning operations first to save a pipeline")
+        st.info(t("Perform some cleaning operations first to save a pipeline"))
 
     st.markdown("---")
     st.markdown("---")
 
     # Current cleaning history
-    st.subheader("Current Session History")
+    st.subheader(t("Current Session History"))
     if st.session_state.cleaning_history:
         # Display simplified summaries
         for operation in st.session_state.cleaning_history:
@@ -326,20 +329,20 @@ def _render_history_tab():
             st.markdown(f"- {summary}")
 
         # Show technical history from broom
-        with st.expander("Technical Details"):
+        with st.expander(t("Technical Details")):
             history = st.session_state.broom.get_history()
             for entry in history:
                 st.code(entry, language="text")
     else:
-        st.info("No cleaning operations performed yet.")
+        st.info(t("No cleaning operations performed yet."))
 
 def _render_data_info_tab():
     """Render the data information tab."""
-    st.subheader("Data Information")
+    st.subheader(t("Data Information"))
     current_df = st.session_state.broom.get_df()
     
     if ProfileReport is None:
-        st.warning("⚠️ `ydata-profiling` is not installed. Please install it to use automatic EDA features.")
+        st.warning("⚠️ " + t("`ydata-profiling` is not installed. Please install it to use automatic EDA features."))
         st.code("pip install ydata-profiling", language="bash")
         return
 
@@ -347,9 +350,9 @@ def _render_data_info_tab():
     if st.session_state.profiling_report:
         col1, col2 = st.columns([3, 1])
         with col1:
-            st.success("✅ EDA Report Generated")
+            st.success("✅ " + t("EDA Report Generated"))
         with col2:
-            if st.button("🔄 Regenerate Report"):
+            if st.button("🔄 " + t("Regenerate Report")):
                  st.session_state.profiling_report = None
                  st.rerun()
              
@@ -359,12 +362,12 @@ def _render_data_info_tab():
 
         col1, col2 = st.columns([1, 2])
         with col1:
-            if st.button("Generate Data Info", type="primary"):
-                with st.spinner("Generating... This may take a minute for large datasets."):
+            if st.button(t("Generate Data Info"), type="primary"):
+                with st.spinner(t("Generating... This may take a minute for large datasets.")):
                     try:
                         profile_df = eng.to_pandas(current_df)
                         if len(profile_df) > PROFILING_MAX_ROWS:
-                            st.warning(f"Large dataset: the report uses a random sample of {PROFILING_MAX_ROWS:,} rows.")
+                            st.warning(t("Large dataset: the report uses a random sample of {n} rows.", n=f"{PROFILING_MAX_ROWS:,}"))
                             profile_df = profile_df.sample(PROFILING_MAX_ROWS, random_state=42)
                         pr = ProfileReport(profile_df, explorative=True,
                         )#minimal=True)
@@ -375,22 +378,22 @@ def _render_data_info_tab():
                         st.session_state.profiling_report = pr.to_html()
                         st.rerun()
                     except Exception as e:
-                        st.error(f"Error generating report: {e}")
+                        st.error(t("Error generating report: {error}", error=e))
                         debug_log(f"Profiling error: {e}", "GUI")
 
 def _render_export_code_tab():
     """Render the code export tab (Databroom, pandas, polars, R and SQL Server)."""
     from databroom.generators.base import LANGUAGE_LABELS
 
-    st.subheader("Export Cleaned Code")
+    st.subheader(t("Export Cleaned Code"))
     broom = st.session_state.broom
     if not broom.get_history():
-        st.info("Perform some cleaning operations first to generate exportable code.")
+        st.info(t("Perform some cleaning operations first to generate exportable code."))
         return
 
     options = {label: key for key, label in LANGUAGE_LABELS.items()}
-    label = st.selectbox("Select programming language:", list(options), index=0,
-                         help="Choose the language for code generation",
+    label = st.selectbox(t("Select programming language:"), list(options), index=0,
+                         help=t("Choose the language for code generation"),
                          on_change=lambda: setattr(st.session_state, 'last_interaction', 'language_select'))
     target = options[label]
     info = EXPORT_TARGETS[target]
@@ -398,10 +401,10 @@ def _render_export_code_tab():
     generator.load_history(broom.get_history(), datasets=broom.pipeline.datasets.sources())
     problems = generator.untranslatable_steps()
     if problems:
-        st.warning("Some steps cannot be translated faithfully to this language. The script stops at the first "
-                   "of them instead of producing different results:")
+        st.warning(t("Some steps cannot be translated faithfully to this language. The script stops at the first "
+                     "of them instead of producing different results:"))
         for index, op, reason in problems:
-            st.markdown(f"- step {index} `{op}`: {reason}")
+            st.markdown("- " + t("step {index} `{op}`: {reason}", index=index, op=op, reason=reason))
 
     filename = st.session_state.get('uploaded_file_name') or "your_data_file.csv"
     engine_choice = st.session_state.get('engine_choice', 'auto')
@@ -411,12 +414,12 @@ def _render_export_code_tab():
                                          strict=False)
     except Exception as e:
         debug_log(f"Error generating {label} code: {e}", "GUI")
-        st.error(f"Error generating {label} code: {e}")
+        st.error(t("Error generating {language} code: {error}", language=label, error=e))
         return
     st.code(script, language=info["highlight"])
-    st.download_button(label=f"📥 Download {label} script", data=script,
+    st.download_button(label="📥 " + t("Download {language} script", language=label), data=script,
                        file_name=f"broom_cleaning_pipeline{info['extension']}", mime="text/plain")
-    if st.button("🔄 Refresh Code", help="Regenerate the code preview"):
+    if st.button("🔄 " + t("Refresh Code"), help=t("Regenerate the code preview")):
         st.session_state.last_interaction = 'refresh_code'
         st.rerun()
 
@@ -433,23 +436,23 @@ EXPORT_TARGETS = {
 def _render_results_tab():
     """Validation results and every named dataset (sources and step outputs)."""
     broom = st.session_state.broom
-    st.subheader("Validation results and datasets")
+    st.subheader(t("Validation results and datasets"))
     registered = broom.pipeline.datasets
     if not len(registered):
-        st.info("No named datasets yet. Run a validation with an 'output' name (e.g. mode='summary', "
-                "output='report') or register datasets in the sidebar.")
+        st.info(t("No named datasets yet. Run a validation with an 'output' name (e.g. mode='summary', "
+                  "output='report') or register datasets in the sidebar."))
         return
     validation = set(broom.validation_results)
     for alias in registered.aliases():
         entry = registered.entry(alias)
-        kind = "validation result" if alias in validation else ("step output" if entry.derived else "source")
+        kind = t("validation result") if alias in validation else (t("step output") if entry.derived else t("source"))
         df = eng.to_pandas(entry.df)
         with st.expander(f"`{alias}` · {kind} · {df.shape[0]:,} × {df.shape[1]:,}", expanded=alias in validation):
             if alias in validation and "passed" in df.columns:
                 failed = int((~df["passed"].astype(bool)).sum())
-                st.metric("Checks failed", failed)
+                st.metric(t("Checks failed"), failed)
             st.dataframe(df.head(1000), use_container_width=True)
-            st.download_button("📥 Download CSV", data=df.to_csv(index=False).encode("utf-8"),
+            st.download_button("📥 " + t("Download CSV"), data=df.to_csv(index=False).encode("utf-8"),
                                file_name=f"{alias}.csv", mime="text/csv", key=f"download_ds_{alias}")
-            st.caption("Copy to clipboard: select the table above or download the CSV "
-                       "(the server's clipboard is not your clipboard).")
+            st.caption(t("Copy to clipboard: select the table above or download the CSV "
+                         "(the server's clipboard is not your clipboard)."))

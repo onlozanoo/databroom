@@ -1,4 +1,4 @@
-"""Headless run of the "Aprende" tab: every scenario renders, edits update the result, and it links to the sidebar."""
+"""Headless run of the "Learn" tab: every scenario renders, edits update the result, and it links to the sidebar."""
 
 import pytest
 
@@ -63,18 +63,18 @@ def test_editing_a_parameter_updates_the_result():
     at = AppTest.from_function(_playground_only, default_timeout=60)
     at.run()
     _select(at, "filter_rows")
-    assert _metric(at, "Filas") == "3"            # balance > 1000 keeps 3 of the 8 loans
-    at.text_area(key="guide_filter_rows_0_ejemplo_0_where").input("balance > 2000").run()
-    assert _metric(at, "Filas") == "2"
+    assert _metric(at, "Rows") == "3"            # balance > 1000 keeps 3 of the 8 loans
+    at.text_area(key="guide_filter_rows_0_example_0_where").input("balance > 2000").run()
+    assert _metric(at, "Rows") == "2"
     assert any("balance > 2000" in c.value for c in at.code)
-    at.text_area(key="guide_filter_rows_0_ejemplo_0_where").input("unknown > 1").run()
+    at.text_area(key="guide_filter_rows_0_example_0_where").input("unknown > 1").run()
     assert any("unknown" in e.value for e in at.error)
     # back to the scenario values
     at.button(key="guide_reset_filter_rows").click().run()
-    assert _metric(at, "Filas") == "3"
+    assert _metric(at, "Rows") == "3"
     # switching the engine gives the same result
     at.radio(key="guide_engine").set_value("polars").run()
-    assert not at.exception and _metric(at, "Filas") == "3"
+    assert not at.exception and _metric(at, "Rows") == "3"
 
 
 @pytest.mark.gui
@@ -94,9 +94,9 @@ def test_try_on_my_data_and_send_to_the_sidebar():
     at.run()
     assert not at.exception
     _select(at, "filter_rows")
-    at.radio(key="guide_source").set_value("mis datos").run()
+    at.radio(key="guide_source").set_value("mine").run()
     assert not at.exception
-    assert _metric(at, "Filas") == "2"            # the user's preview: 1500 and 2500
+    assert _metric(at, "Rows") == "2"            # the user's preview: 1500 and 2500
     at.button(key="guide_send_filter_rows").click().run()
     assert not at.exception
     assert at.session_state["catalog_category"] == "selection"
@@ -118,3 +118,23 @@ def test_sidebar_opens_the_example():
     assert at.session_state["guide_category"] == "transformation"
     assert at.session_state["guide_op_transformation"] == "ratio"
     assert any("ratio" in i.value for i in at.info)
+
+
+def _spanish_playground():
+    import streamlit as st
+
+    from databroom.gui.components.playground import render_playground
+
+    st.session_state.setdefault("lang", "es")
+    render_playground()
+
+
+@pytest.mark.gui
+def test_playground_in_spanish():
+    at = AppTest.from_function(_spanish_playground, default_timeout=60)
+    at.run()
+    _select(at, "filter_rows")
+    assert not at.exception
+    assert any(h.value == "### Filtrar observaciones" for h in at.markdown)
+    assert _metric(at, "Filas") == "3"
+    assert any("Filas eliminadas" in m.value for m in at.markdown)

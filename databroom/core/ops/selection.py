@@ -23,13 +23,13 @@ def _resolve_selection(df, columns=None, dtypes=None, pattern=None, mode="keep")
 @operation(
     category="selection",
     params=[
-        Param("columns", "columns", default=None, help="Columnas explícitas (en este orden)"),
+        Param("columns", "columns", default=None, help="Explicit columns (in this order)"),
         Param("dtypes", "list", default=None, validator=check_categories,
-              help="Categorías de tipo: numeric, integer, float, text, boolean, datetime, category"),
+              help="Type categories: numeric, integer, float, text, boolean, datetime, category"),
         Param("pattern", "str", default=None, validator=check_regex,
-              help="Expresión regular sobre el nombre de la columna"),
+              help="Regular expression on the column name"),
         Param("mode", choices=("keep", "drop"), default="keep",
-              help="keep: conservar solo la selección; drop: eliminarla"),
+              help="keep: keep only the selection; drop: remove it"),
     ],
     resolve=lambda df, **p: {"columns": _resolve_selection(df, **p)},
     example={"dtypes": ["numeric"], "mode": "keep"},
@@ -49,8 +49,8 @@ def select_columns(df, columns=None, dtypes=None, pattern=None, mode="keep"):
     category="selection",
     params=[
         Param("where", "condition", validator=expr.validate_condition,
-              help="Condición: expresión ('edad >= 18 and region in [\"N\", \"S\"]') o DSL"),
-        Param("keep", "bool", default=True, help="True: conservar las filas que cumplen; False: eliminarlas"),
+              help="Condition: expression ('age >= 18 and region in [\"N\", \"S\"]') or DSL"),
+        Param("keep", "bool", default=True, help="True: keep the rows that satisfy it; False: drop them"),
     ],
     example={"where": "amount > 0 and status in ['A', 'B']"},
 )

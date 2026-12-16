@@ -202,6 +202,24 @@
   var dtypes = {};
   var lastArgsKey = null;
   var filterText = "";
+  // Interface texts; Python sends them translated (``labels`` argument)
+  var DEFAULT_LABELS = {
+    filter: "Filter columns…", empty: "No columns match the filter.",
+    hint: "Drag to reorder · Alt+↑/↓ moves the focused column", list: "Column order",
+    position: "original position", first: "Move to first", up: "Move up", down: "Move down",
+    last: "Move to last", moved: "{n} moved", unchanged: "Original order"
+  };
+  var L = DEFAULT_LABELS;
+  function esc(text) {
+    return String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  }
+  function applyLabels(labels) {
+    L = Object.assign({}, DEFAULT_LABELS, labels || {});
+    document.getElementById("search").placeholder = L.filter;
+    document.getElementById("list").setAttribute("aria-label", L.list);
+    document.getElementById("empty").textContent = L.empty;
+    document.getElementById("hint").textContent = L.hint;
+  }
 
   var listEl = document.getElementById("list");
   var scroller = document.getElementById("scroller");
@@ -250,7 +268,7 @@
       li.dataset.pos = pos;
       li.tabIndex = 0;
       li.setAttribute("role", "option");
-      li.title = name + (dtypes[name] ? "  (" + dtypes[name] + ")" : "") + "  · original position " + (colIdx + 1);
+      li.title = name + (dtypes[name] ? "  (" + dtypes[name] + ")" : "") + "  · " + L.position + " " + (colIdx + 1);
       if (f && name.toLowerCase().indexOf(f) === -1) li.classList.add("dim"); else visible++;
 
       li.innerHTML =
@@ -258,10 +276,10 @@
         '<span class="pos"></span><span class="name"></span>' +
         (dtypes[name] ? '<span class="dtype"></span>' : "") +
         '<span class="btns">' +
-          '<button class="btn edge" data-act="top" title="Move to first">⤒</button>' +
-          '<button class="btn" data-act="up" title="Move up">↑</button>' +
-          '<button class="btn" data-act="down" title="Move down">↓</button>' +
-          '<button class="btn edge" data-act="bottom" title="Move to last">⤓</button>' +
+          '<button class="btn edge" data-act="top" title="' + esc(L.first) + '">⤒</button>' +
+          '<button class="btn" data-act="up" title="' + esc(L.up) + '">↑</button>' +
+          '<button class="btn" data-act="down" title="' + esc(L.down) + '">↓</button>' +
+          '<button class="btn edge" data-act="bottom" title="' + esc(L.last) + '">⤓</button>' +
         '</span>';
       li.querySelector(".pos").textContent = pos + 1;
       li.querySelector(".name").textContent = name;
@@ -274,7 +292,7 @@
       listEl.appendChild(li);
     });
     emptyEl.hidden = !(f && visible === 0);
-    statusEl.textContent = moved.size ? moved.size + " moved" : "Original order";
+    statusEl.textContent = moved.size ? L.moved.replace("{n}", moved.size) : L.unchanged;
     statusEl.classList.toggle("changed", moved.size > 0);
     setFrameHeight();
   }
@@ -424,9 +442,10 @@
 
     // Re-sync only when Python sends a different state (e.g. reset, the other
     // view changed the order, or the DataFrame columns changed) and never mid-drag.
-    var key = JSON.stringify([args.original, args.items]);
+    var key = JSON.stringify([args.original, args.items, args.labels]);
     if (key === lastArgsKey || drag) { setFrameHeight(); return; }
     lastArgsKey = key;
+    applyLabels(args.labels);
 
     original = (args.original || []).slice();
     dtypes = args.dtypes || {};

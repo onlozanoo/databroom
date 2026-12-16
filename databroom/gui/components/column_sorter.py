@@ -16,6 +16,21 @@ _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "static" / "column_sort
 
 _column_sorter = components.declare_component("column_sorter", path=str(_FRONTEND_DIR))
 
+# Interface texts of the frontend (English source texts, translated by the caller)
+LABELS = {
+    "filter": "Filter columns…",
+    "empty": "No columns match the filter.",
+    "hint": "Drag to reorder · Alt+↑/↓ moves the focused column",
+    "list": "Column order",
+    "position": "original position",
+    "first": "Move to first",
+    "up": "Move up",
+    "down": "Move down",
+    "last": "Move to last",
+    "moved": "{n} moved",
+    "unchanged": "Original order",
+}
+
 
 def column_sorter(
     items: Sequence[str],
@@ -27,6 +42,7 @@ def column_sorter(
     show_hint: bool = True,
     key: Optional[str] = None,
     on_change: Optional[Callable[[], None]] = None,
+    labels: Optional[Dict[str, str]] = None,
 ) -> Optional[List[str]]:
     """Render a sortable list of column names.
 
@@ -42,6 +58,8 @@ def column_sorter(
         show_hint: Show the keyboard/drag hint under the list.
         key: Streamlit widget key; the latest order is stored under it.
         on_change: Callback fired when the user changes the order.
+        labels: Interface texts by id (see :data:`LABELS`), already translated;
+            missing ones are shown in English.
 
     Returns:
         The last order sent by the frontend, or ``None`` if the user has not
@@ -57,6 +75,7 @@ def column_sorter(
         hide_hint=not show_hint,
         key=key,
         on_change=on_change,
+        labels=dict(labels or {}),
         default=None,
     )
 

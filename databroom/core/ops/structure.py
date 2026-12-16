@@ -9,7 +9,7 @@ from databroom.core.registry import OperationError, Param, operation
 @operation(
     category="structure",
     params=[Param("mapping", "mapping", validator=lambda m: mapping_of_strings(m, "rename_columns"),
-                  help="{nombre_actual: nombre_nuevo}")],
+                  help="{current_name: new_name}")],
     example={"mapping": {"Cust ID": "customer_id", "Amt": "amount"}},
 )
 def rename_columns(df, mapping):
@@ -33,8 +33,8 @@ def _descending(by, descending):
 @operation(
     category="structure",
     params=[
-        Param("by", "columns", help="Columnas de ordenamiento, en orden de prioridad"),
-        Param("descending", "any", default=False, help="true/false o una lista por columna"),
+        Param("by", "columns", help="Sort columns, in priority order"),
+        Param("descending", "any", default=False, help="true/false or one value per column"),
         Param("nulls_last", "bool", default=True),
     ],
     example={"by": ["customer_id", "date"], "descending": [False, True]},

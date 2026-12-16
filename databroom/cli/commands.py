@@ -463,7 +463,7 @@ def run_command(
     # Save results
     success = True
 
-    # Guardar datos procesados
+    # Save the processed data
     if output_file:
         if not save_dataframe(janitor.get_df(), output_file):
             success = False
@@ -547,7 +547,6 @@ def convert_command(
 
 def _print_demo(guides, name, params):
     """Print the demo input and the result of one example."""
-    import re
     import pandas as pd
 
     from databroom.core import engine as eng
@@ -555,18 +554,17 @@ def _print_demo(guides, name, params):
     result = guides.run(name, params)
     before = eng.to_pandas(result.before)
     with pd.option_context("display.width", 160, "display.max_columns", 30):
-        console.print("  [dim]Entrada[/dim]")
+        console.print("  [dim]Input[/dim]")
         console.print(before.to_string(index=False), markup=False)
         if result.error:
             console.print(f"  Error: {result.error}", style="red", markup=False)
             return
         after = eng.to_pandas(result.result)
         label = f" (dataset '{result.output}')" if result.output else ""
-        console.print(f"  [dim]Resultado{label}[/dim]")
+        console.print(f"  [dim]Result{label}[/dim]")
         console.print(after.to_string(index=False), markup=False)
         diff = guides.compare_frames(before, after, reshaped=bool(result.output))
-        for line in diff.summary(before, after):
-            line = re.sub(r" \(en (rojo|verde|amarillo)[^)]*\)", "", line.replace("`", ""))
+        for line in diff.summary(before, after, colors=False):
             console.print("  - " + line, markup=False)
 
 
@@ -595,10 +593,10 @@ def list_operations(
                       f"{spec.kind}{' - preset' if spec.is_preset else ''}[/dim]")
         if guide:
             console.print(f"[bold]{guide.title}[/bold]")
-            console.print(f"[bold]Qué hace:[/bold] {guide.what}")
-            console.print(f"[bold]Cuándo usarla:[/bold] {guide.when}")
+            console.print(f"[bold]What it does:[/bold] {guide.what}")
+            console.print(f"[bold]When to use it:[/bold] {guide.when}")
             if guide.replacement:
-                console.print(f"[yellow]Obsoleta: usa {guide.replacement}[/yellow]")
+                console.print(f"[yellow]Deprecated: use {guide.replacement}[/yellow]")
         else:
             console.print(spec.summary)
         table = Table(show_header=True, header_style="bold magenta")
@@ -621,7 +619,7 @@ def list_operations(
                 _print_demo(guides, spec.name, params)
         if guide and not demo:
             console.print("\n[dim]Add --demo to run these examples on demo data, or open the GUI's "
-                          "'Aprende' tab to try them interactively.[/dim]")
+                          "'Learn' tab to try them interactively.[/dim]")
         return
 
     grouped = registry.by_category()
@@ -792,7 +790,7 @@ def gui_command(
     
     # Find the GUI file path
     try:
-        # Buscar el archivo de la GUI
+        # Locate the GUI script
         from databroom.gui.launcher import APP_PATH as gui_path
         
         if not gui_path.exists():

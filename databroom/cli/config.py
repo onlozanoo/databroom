@@ -42,7 +42,7 @@ def extract_docstring_summary(func) -> str:
 # Automatic operation mapping with full introspection
 CLEANING_OPERATIONS = {}
 for method_name in Broom_methods:
-    # Obtener función correspondiente en cleaning_ops
+    # Look up the matching function in cleaning_ops
     func = getattr(cleaning_ops, method_name)
     
     CLEANING_OPERATIONS[method_name] = {

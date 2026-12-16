@@ -56,3 +56,34 @@ def test_catalog_form_shows_validation_errors():
     at.button(key="catalog_apply_filter_rows").click().run()
     assert any("Columns not found" in e.value for e in at.error)
     assert at.session_state.broom.get_history() == []
+
+
+def _main_app():
+    from databroom.gui.app import main
+
+    main()
+
+
+@pytest.mark.gui
+def test_language_toggle_switches_the_interface():
+    at = AppTest.from_function(_main_app, default_timeout=60)
+    at.run()
+    assert not at.exception
+    assert [tab.label for tab in at.tabs][:2] == ["👋 Home", "🎓 Learn"]
+    at.radio(key="lang").set_value("es").run()
+    assert not at.exception
+    assert [tab.label for tab in at.tabs][:2] == ["👋 Inicio", "🎓 Aprende"]
+    assert at.query_params["lang"] == ["es"]
+    assert any(h.value == "📁 Carga de datos" for h in at.header)
+    at.radio(key="lang").set_value("en").run()
+    assert "lang" not in at.query_params
+
+
+@pytest.mark.gui
+def test_language_from_the_url():
+    at = AppTest.from_function(_main_app, default_timeout=60)
+    at.query_params["lang"] = "es"
+    at.run()
+    assert not at.exception
+    assert at.radio(key="lang").value == "es"
+    assert [tab.label for tab in at.tabs][:2] == ["👋 Inicio", "🎓 Aprende"]

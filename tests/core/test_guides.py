@@ -31,7 +31,7 @@ def test_guide_content(guide):
     assert all(a in guides.extra_datasets() for a in guide.datasets)
     # every parameter is explained in the reference table
     for row in guides.param_table(guide.spec):
-        assert row["descripción"], f"{guide.name}.{row['parámetro']} has no help"
+        assert row["description"], f"{guide.name}.{row['parameter']} has no help"
 
 
 @pytest.mark.parametrize("name,index", SCENARIOS, ids=[f"{n}-{i}" for n, i in SCENARIOS])
@@ -81,7 +81,7 @@ def test_diff_new_columns_and_changed_cells():
     diff = guides.compare_frames(BASE, after)
     assert diff.new_columns == ["c"] and diff.changed_cells == 1
     assert diff.changed["b"].tolist() == [False, True, False]   # missing == missing is not a change
-    assert any("Columnas nuevas" in line for line in diff.summary(BASE, after))
+    assert any("New columns" in line for line in diff.summary(BASE, after))
 
 
 def test_diff_type_change_is_a_change():
@@ -110,7 +110,7 @@ def test_diff_mixed_and_reshaped():
     agg = guides.compare_frames(BASE, pd.DataFrame({"b": ["x"], "n": [1]}))
     assert agg.reshaped
     assert guides.compare_frames(BASE, BASE, reshaped=True).reshaped
-    assert guides.compare_frames(BASE, BASE.copy()).summary(BASE, BASE) == ["Sin cambios en los datos."]
+    assert guides.compare_frames(BASE, BASE.copy()).summary(BASE, BASE) == ["No changes in the data."]
 
 
 def test_diff_works_with_polars():
@@ -135,7 +135,7 @@ def test_snippets():
     assert step == {"function": "join", "args": [], "kwargs": params}
     assert guides.datasets_used("validate", {"checks": [{"type": "referential", "columns": ["k"],
                                                          "other": "clients"}]}) == ["clients"]
-    assert "resultado = broom.get_dataset" in guides.api_snippet("aggregate", {"aggs": [], "output": "r"}, [])
+    assert "result = broom.get_dataset" in guides.api_snippet("aggregate", {"aggs": [], "output": "r"}, [])
 
 
 def test_generated_code_reports_untranslatable_languages():
@@ -151,4 +151,4 @@ def test_helpers():
     steps = guides.expansion("ratio", {"numerator": "a", "denominator": "b", "alias": "r"})
     assert [s["function"] for s in steps] == ["derive"]
     assert guides.expansion("derive", {"expressions": {"x": "1"}}) == []
-    assert guides.param_help(registry.get("aggregate").param("output")).startswith("Guardar")
+    assert guides.param_help(registry.get("aggregate").param("output")).startswith("Store the result")

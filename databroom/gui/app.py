@@ -15,6 +15,7 @@ from databroom.core.debug_logger import debug_log
 # Import modular components
 from databroom.gui.utils.styles import setup_page_config, apply_custom_styles
 from databroom.gui.utils.session import initialize_session_state, is_data_loaded
+from databroom.gui.utils.i18n import render_language_selector, t
 from databroom.gui.components.file_upload import render_file_upload
 from databroom.gui.components.operations import render_operations
 from databroom.gui.components.controls import render_controls
@@ -43,15 +44,12 @@ def main():
     # Apply custom styles
     apply_custom_styles()
     
-    # Page header
-    st.title("🧹 Databroom")
-    st.markdown("*DataFrame cleaning assistant with one-click code export*")
-    
     # Initialize session state
     initialize_session_state()
-    
-    # Sidebar for file upload and operations
+
+    # Sidebar for the language, file upload and operations (the language goes first: it sets every label)
     with st.sidebar:
+        render_language_selector()
         render_file_upload()
         
         # Show operations if file is loaded
@@ -62,6 +60,10 @@ def main():
             st.markdown("---")
             render_controls()
     
+    # Page header
+    st.title("🧹 Databroom")
+    st.markdown("*" + t("DataFrame cleaning assistant with one-click code export") + "*")
+
     # Main content area
     if is_data_loaded():
         render_data_tabs()
@@ -72,42 +74,46 @@ def _render_welcome_screen():
     """Render the welcome screen when no data is loaded."""
     from databroom.gui.components.playground import render_playground
 
-    welcome, learn = st.tabs(["👋 Inicio", "🎓 Aprende"])
+    welcome, learn = st.tabs(["👋 " + t("Home"), "🎓 " + t("Learn")])
     with learn:
         render_playground()
     with welcome:
         _render_welcome_text()
 
 
+WELCOME_TEXT = """
+## Welcome to Databroom! 🧹
+
+Upload a data file using the sidebar to get started with cleaning your DataFrame.
+
+### Supported Operations:
+- **Structure Operations** - Fix data format issues (promote headers, etc.)
+- **Column Operations** - Clean column names and remove empty columns
+- **Row Operations** - Clean row data and remove empty rows
+- **Complete Cleaning** - Apply all operations with one click
+- **Operation catalog** - Selection, cleaning, joins, aggregation, time series, transformations and validation
+
+### Supported File Types:
+- CSV files (`.csv`)
+- Excel files (`.xlsx`, `.xls`)
+- JSON files (`.json`)
+- Parquet files (`.parquet`)
+- Pickle files (`.pkl`) - only after confirming you trust the file
+
+### Features:
+- **Interactive GUI** - Visual data cleaning with live preview
+- **Code Generation** - Export reproducible Databroom, pandas, polars, R and SQL Server code
+- **History Tracking** - Undo operations and track cleaning steps
+- **One-click Export** - Download cleaned data and generated scripts
+- **Automatic engine** - pandas for small files, polars for large ones (≥ 50 MB)
+- **Parquet conversion** - Convert any file to Parquet for much faster future loads
+"""
+
+
 def _render_welcome_text():
-    st.info("🎓 ¿Primera vez? En la pestaña **Aprende** puedes probar cada operación con datos de ejemplo, "
-            "sin cargar ningún archivo.")
-    st.markdown("""
-    ## Welcome to Databroom! 🧹
-    
-    Upload a data file using the sidebar to get started with cleaning your DataFrame.
-    
-    ### Supported Operations:
-    - **Structure Operations** - Fix data format issues (promote headers, etc.)
-    - **Column Operations** - Clean column names and remove empty columns
-    - **Row Operations** - Clean row data and remove empty rows
-    - **Complete Cleaning** - Apply all operations with one click
-    
-    ### Supported File Types:
-    - CSV files (`.csv`)
-    - Excel files (`.xlsx`, `.xls`)
-    - JSON files (`.json`)
-    - Parquet files (`.parquet`)
-    - Pickle files (`.pkl`) - only after confirming you trust the file
-    
-    ### Features:
-    - **Interactive GUI** - Visual data cleaning with live preview
-    - **Code Generation** - Export reproducible Python/pandas and R/tidyverse code
-    - **History Tracking** - Undo operations and track cleaning steps
-    - **One-click Export** - Download cleaned data and generated scripts
-    - **Automatic engine** - pandas for small files, polars for large ones (≥ 50 MB)
-    - **Parquet conversion** - Convert any file to Parquet for much faster future loads
-    """)
+    st.info("🎓 " + t("First time here? In the **Learn** tab you can try every operation on sample data, "
+                     "without loading any file."))
+    st.markdown(t(WELCOME_TEXT))
 
 if __name__ == "__main__":
     main()

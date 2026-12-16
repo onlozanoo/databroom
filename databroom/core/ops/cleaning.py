@@ -25,12 +25,12 @@ MISSING_STRATEGIES = ("drop_any", "drop_all", "value", "mean", "median", "mode",
     category="cleaning",
     params=[
         Param("strategy", choices=MISSING_STRATEGIES,
-              help="drop_any / drop_all: excluir filas; value / mean / median / mode / ffill / bfill: imputar"),
-        Param("columns", "columns", default=None, help="Columnas a tratar (todas si se omite)"),
-        Param("value", "any", default=None, help="Valor de reemplazo (strategy='value')"),
-        Param("group_by", "columns", default=None, help="Calcular mean/median/mode o rellenar dentro de grupos"),
-        Param("order_by", "columns", default=None, help="Orden para ffill / bfill (el orden de salida no cambia)"),
-        Param("add_indicator", "bool", default=False, help="Añadir columnas <col>_missing antes de imputar"),
+              help="drop_any / drop_all: exclude rows; value / mean / median / mode / ffill / bfill: impute"),
+        Param("columns", "columns", default=None, help="Columns to treat (all if omitted)"),
+        Param("value", "any", default=None, help="Replacement value (strategy='value')"),
+        Param("group_by", "columns", default=None, help="Compute mean/median/mode or fill within groups"),
+        Param("order_by", "columns", default=None, help="Order for ffill / bfill (the output order does not change)"),
+        Param("add_indicator", "bool", default=False, help="Add <col>_missing columns before imputing"),
         Param("indicator_suffix", "str", default="_missing"),
     ],
     order_sensitive=True,
@@ -78,10 +78,10 @@ def handle_missing(df, strategy, columns=None, value=None, group_by=None, order_
 @operation(
     category="cleaning",
     params=[
-        Param("subset", "columns", default=None, help="Columnas que definen un duplicado (todas si se omite)"),
+        Param("subset", "columns", default=None, help="Columns that define a duplicate (all if omitted)"),
         Param("keep", choices=("first", "last", "none"), default="first",
-              help="first / last: conservar una aparición; none: eliminar todas las repetidas"),
-        Param("order_by", "columns", default=None, help="Orden que define la primera / última aparición"),
+              help="first / last: keep one occurrence; none: drop every repeated row"),
+        Param("order_by", "columns", default=None, help="Order that defines the first / last occurrence"),
     ],
     order_sensitive=True,
     example={"subset": ["customer_id"], "keep": "last", "order_by": ["date"]},
@@ -94,9 +94,9 @@ def drop_duplicates(df, subset=None, keep="first", order_by=None):
 @operation(
     category="cleaning",
     params=[
-        Param("columns", "columns", help="Columnas de texto"),
+        Param("columns", "columns", help="Text columns"),
         Param("steps", "list", validator=validate_text_steps,
-              help="Pasos en orden: strip, lstrip, rstrip, lower, upper, remove_accents, collapse_spaces, "
+              help="Steps in order: strip, lstrip, rstrip, lower, upper, remove_accents, collapse_spaces, "
                    "{'replace': {'pattern', 'repl', 'regex'}}, {'zfill': n}"),
     ],
     example={"columns": ["name"], "steps": ["strip", "collapse_spaces", "upper"]},
@@ -203,15 +203,15 @@ def _resolve_replace(df, columns, mapping, match="exact", unmapped="keep", defau
     resolve=_resolve_replace,
     params=[
         Param("columns", "columns"),
-        Param("mapping", "any", help="{viejo: nuevo} o lista de pares [[viejo, nuevo], ...]"),
+        Param("mapping", "any", help="{old: new} or a list of pairs [[old, new], ...]"),
         Param("match", choices=("exact", "substring", "regex"), default="exact",
-              help="exact: valores completos; substring / regex: reemplazo dentro del texto"),
+              help="exact: whole values; substring / regex: replace inside the text"),
         Param("unmapped", choices=("keep", "null", "default"), default="keep",
-              help="Valores sin correspondencia: conservar (replace), nulo (map) o 'default'"),
+              help="Unmapped values: keep them (replace), null (map) or 'default'"),
         Param("default", "any", default=None),
     ],
-    example={"columns": ["status"], "mapping": {"A": "Activo", "I": "Inactivo"}, "unmapped": "default",
-             "default": "Otro"},
+    example={"columns": ["status"], "mapping": {"A": "Active", "I": "Inactive"}, "unmapped": "default",
+             "default": "Other"},
 )
 def replace_values(df, columns, mapping, match="exact", unmapped="keep", default=None):
     """Substitute or recode values (replace / map semantics)."""

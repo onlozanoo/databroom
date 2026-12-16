@@ -103,7 +103,7 @@ def test_list_and_catalog():
 def test_list_explains_and_demos_an_operation():
     result = runner.invoke(app, ["list", "handle_missing", "--demo"])
     assert result.exit_code == 0, result.output
-    assert "Qué hace" in result.output and "Entrada" in result.output and "Resultado" in result.output
-    assert "Columnas nuevas: balance_missing" in result.output
+    assert "What it does" in result.output and "Input" in result.output and "Result" in result.output
+    assert "New columns: balance_missing" in result.output
     result = runner.invoke(app, ["list", "cast_types", "--demo"])
     assert "Error: Cannot convert" in result.output   # the scenario that fails on purpose

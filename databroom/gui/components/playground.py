@@ -1,5 +1,5 @@
 """
-"Aprende" tab: an interactive example for every operation.
+"Learn" tab: an interactive example for every operation.
 
 The user picks an operation, switches between ready-made scenarios or edits
 the parameters, and immediately sees the input, the result with the changes
@@ -14,9 +14,11 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 import streamlit as st
 
+from databroom import i18n
 from databroom.core import engine as eng
 from databroom.core import guides, registry
 from databroom.gui.components.op_forms import OMIT, _widget, build_params, widget_state
+from databroom.gui.utils.i18n import lang, t
 
 PREVIEW_ROWS = 30
 STACK_ABOVE_COLUMNS = 6
@@ -33,26 +35,35 @@ LANGUAGE_TABS = [("pandas", "pandas", "python"), ("polars", "polars", "python"),
 # Helpers (pure)
 # ---------------------------------------------------------------------------
 
-def kind_label(spec: registry.OperationSpec) -> str:
+KINDS = {"base": "base operation", "preset": "preset", "original": "original", "deprecated": "deprecated"}
+SOURCES = ("example", "mine")
+
+
+def op_kind(spec: registry.OperationSpec) -> str:
+    """'base', 'preset', 'original' or 'deprecated' (a key of :data:`KINDS`)."""
     guide = guides.get_guide(spec.name)
     if guide and guide.replacement:
-        return "obsoleta"
+        return "deprecated"
     if spec.legacy:
         return "original"
-    return "preset" if spec.is_preset else "operación base"
+    return "preset" if spec.is_preset else "base"
+
+
+def kind_label(spec: registry.OperationSpec, language: str = i18n.DEFAULT) -> str:
+    return i18n.t(KINDS[op_kind(spec)], language)
 
 
 def ordered_names(category: str) -> List[str]:
     """Base operations, then presets, then the original operations of a category."""
-    rank = {"operación base": 0, "preset": 1, "original": 2, "obsoleta": 3}
+    rank = {kind: i for i, kind in enumerate(KINDS)}
     specs = registry.all_operations(category=category)
-    return [s.name for s in sorted(specs, key=lambda s: (rank[kind_label(s)], s.name))]
+    return [s.name for s in sorted(specs, key=lambda s: (rank[op_kind(s)], s.name))]
 
 
-def option_label(name: str) -> str:
-    guide = guides.get_guide(name)
+def option_label(name: str, language: str = i18n.DEFAULT) -> str:
+    guide = guides.get_guide(name, language)
     title = guide.title if guide else name
-    return f"{title}  ·  {name}  ·  {kind_label(registry.get(name))}"
+    return f"{title}  ·  {name}  ·  {kind_label(registry.get(name), language)}"
 
 
 def format_value(value: Any) -> str:
@@ -158,20 +169,21 @@ def _user_broom():
 
 
 def render_playground():
-    st.subheader("🎓 Aprende: cada operación con un ejemplo interactivo")
-    st.caption("Elige una operación, cambia de escenario o edita los parámetros: el resultado y el código se "
-               "actualizan al instante. Aquí nada modifica tus datos.")
+    st.subheader("🎓 " + t("Learn: every operation with an interactive example"))
+    st.caption(t("Pick an operation, switch scenarios or edit the parameters: the result and the code update "
+                 "instantly. Nothing here changes your data."))
     notice = st.session_state.pop("guide_notice", None)
     if notice:
-        st.info(f"Mostrando el ejemplo de `{notice}`.")
+        st.info(t("Showing the example of `{name}`.", name=notice))
 
-    cats = {k: v for k, v in registry.CATEGORIES.items() if registry.all_operations(category=k)}
+    language = lang()
+    cats = {k: i18n.category_label(k, language) for k in registry.CATEGORIES if registry.all_operations(category=k)}
     c1, c2 = st.columns([1, 2])
-    category = c1.selectbox("Categoría", list(cats), format_func=lambda c: cats[c], key="guide_category")
-    name = c2.selectbox("Operación", ordered_names(category), format_func=option_label,
-                        key=f"guide_op_{category}")
+    category = c1.selectbox(t("Category"), list(cats), format_func=cats.get, key="guide_category")
+    name = c2.selectbox(t("Operation"), ordered_names(category),
+                        format_func=lambda n: option_label(n, language), key=f"guide_op_{category}")
     spec = registry.get(name)
-    guide = guides.get_guide(name)
+    guide = guides.get_guide(name, language)
     if guide is None:  # an operation registered without a guide: still usable, with its own example
         st.markdown(f"### `{name}`")
         st.write(spec.summary)
@@ -181,19 +193,20 @@ def render_playground():
 
 
 def _render_header(spec, guide):
+    language = lang()
     st.markdown(f"### {guide.title}")
-    st.caption(f"`{spec.name}` · {kind_label(spec)} · {registry.CATEGORIES.get(spec.category, spec.category)}")
+    st.caption(f"`{spec.name}` · {kind_label(spec, language)} · {i18n.category_label(spec.category, language)}")
     if guide.replacement:
-        st.warning(f"Operación obsoleta: se conserva para que los pipelines antiguos sigan funcionando. "
-                   f"Usa `{guide.replacement}`.")
+        st.warning(t("Deprecated operation: kept so that old pipelines keep working. Use `{replacement}`.",
+                     replacement=guide.replacement))
     left, right = st.columns(2)
-    left.markdown(f"**Qué hace**  \n{guide.what}")
-    right.markdown(f"**Cuándo usarla**  \n{guide.when}")
-    items = guides.catalog_items_for(spec.name)
+    left.markdown(f"**{t('What it does')}**  \n{guide.what}")
+    right.markdown(f"**{t('When to use it')}**  \n{guide.when}")
+    items = guides.catalog_items_for(spec.name, language)
     if items:
-        st.caption("Cubre del catálogo: " + " · ".join(items))
+        st.caption(t("Catalog items covered: {items}", items=" · ".join(items)))
     if guide.tips:
-        with st.expander("💡 Consejos y detalles", expanded=False):
+        with st.expander("💡 " + t("Tips and details"), expanded=False):
             for tip in guide.tips:
                 st.markdown(f"- {tip}")
 
@@ -201,39 +214,40 @@ def _render_header(spec, guide):
 def _render_lab(spec, guide):
     name = spec.name
     labels = [s.label for s in guide.scenarios]
-    index = st.radio("Escenario", list(range(len(labels))), format_func=lambda i: labels[i], horizontal=True,
+    index = st.radio(t("Scenario"), list(range(len(labels))), format_func=lambda i: labels[i], horizontal=True,
                      key=f"guide_scenario_{name}")
     scenario = guide.scenarios[index]
     if scenario.note:
         st.info(scenario.note, icon="🔎")
     if scenario.fails:
-        st.caption("⚠️ Este escenario muestra un error a propósito, para que veas cómo te protege la validación.")
+        st.caption("⚠️ " + t("This scenario shows an error on purpose, so you can see how validation protects "
+                            "you."))
 
     broom = _user_broom()
-    sources = ["ejemplo"] + (["mis datos"] if broom is not None else [])
+    sources = list(SOURCES) if broom is not None else ["example"]
     if st.session_state.get("guide_source") not in sources:
-        st.session_state["guide_source"] = "ejemplo"
+        st.session_state["guide_source"] = "example"
+    source_labels = {"example": t("Example: {label}", label=guide.data_label(lang())),
+                     "mine": t("My data (first {n} rows)", n=PREVIEW_ROWS)}
     c1, c2 = st.columns(2)
-    source = c1.radio("Datos", sources, horizontal=True, key="guide_source",
-                      format_func=lambda s: f"Ejemplo: {guide.data_label()}" if s == "ejemplo"
-                      else f"Mis datos (primeras {PREVIEW_ROWS} filas)")
-    engine = c2.radio("Motor", ["pandas", "polars"], horizontal=True, key="guide_engine",
-                      help="Ambos motores dan el mismo resultado.")
+    source = c1.radio(t("Data"), sources, horizontal=True, key="guide_source", format_func=source_labels.get)
+    engine = c2.radio(t("Engine"), ["pandas", "polars"], horizontal=True, key="guide_engine",
+                      help=t("Both engines give the same result."))
 
     datasets = guides.extra_datasets()
     data = None
-    if source == "mis datos":
+    if source == "mine":
         data = eng.to_pandas(broom.get_df()).head(PREVIEW_ROWS)
         for alias in broom.datasets:
             datasets[alias] = broom.get_dataset(alias)
-        st.caption("Los escenarios usan columnas de los datos de ejemplo: ajusta los parámetros a tus columnas.")
+        st.caption(t("The scenarios use columns of the sample data: adjust the parameters to your columns."))
     frame = data if data is not None else guide.frame()
     columns = [str(c) for c in frame.columns]
 
     version = st.session_state.get(f"guide_version_{name}", 0)
     prefix = f"guide_{name}_{index}_{source}_{version}_"
     raw = _render_params(spec, scenario, columns, list(datasets), prefix)
-    st.button("↺ Volver a los valores del escenario", key=f"guide_reset_{name}", on_click=_reset, args=(name,))
+    st.button("↺ " + t("Back to the scenario's values"), key=f"guide_reset_{name}", on_click=_reset, args=(name,))
 
     try:
         params = build_params(spec, raw)
@@ -250,19 +264,19 @@ def _render_lab(spec, guide):
 
 def _render_params(spec, scenario, columns, datasets, prefix) -> Dict[str, Any]:
     if not spec.params:
-        st.caption("Esta operación no tiene parámetros.")
+        st.caption(t("This operation has no parameters."))
         return {}
     main = [p for p in spec.params if p.name in scenario.params or p.required]
     extra = [p for p in spec.params if p not in main]
     raw: Dict[str, Any] = {}
     with st.container(border=True):
-        st.markdown("**Parámetros**: cámbialos y observa el resultado.")
+        st.markdown(t("**Parameters**: change them and watch the result."))
         grid = st.columns(2)
         for i, p in enumerate(main):
             with grid[i % 2]:
                 raw[p.name] = _widget(st, spec, p, columns, datasets, key=prefix + p.name, values=scenario.params)
         if extra:
-            with st.expander(f"Más parámetros opcionales ({len(extra)})"):
+            with st.expander(t("More optional parameters ({n})", n=len(extra))):
                 grid = st.columns(2)
                 for i, p in enumerate(extra):
                     with grid[i % 2]:
@@ -280,51 +294,52 @@ def _render_result(spec, guide, result, frame):
     before = result["before"]
     if result["error"] is not None:
         st.error(f"❌ {result['error']}")
-        _show(before, "Entrada")
+        _show(before, t("Input"))
         return
     after = result["result"]
     diff = guides.compare_frames(before, after, reshaped=bool(result["output"]))
     m1, m2, m3 = st.columns(3)
-    m1.metric("Filas", after.shape[0], delta=after.shape[0] - before.shape[0] or None)
-    m2.metric("Columnas", after.shape[1], delta=after.shape[1] - before.shape[1] or None)
-    m3.metric("Valores modificados", diff.changed_cells)
+    m1.metric(t("Rows"), after.shape[0], delta=after.shape[0] - before.shape[0] or None)
+    m2.metric(t("Columns"), after.shape[1], delta=after.shape[1] - before.shape[1] or None)
+    m3.metric(t("Values changed"), diff.changed_cells)
     if result["output"]:
-        st.success(f"Tus datos no cambian: el resultado se guarda como dataset `{result['output']}`.")
-    st.markdown("  \n".join(f"• {line}" for line in diff.summary(before, after)))
+        st.success(t("Your data does not change: the result is stored as dataset `{name}`.", name=result["output"]))
+    st.markdown("  \n".join(f"• {line}" for line in diff.summary(before, after, lang())))
 
     stacked = before.shape[1] > STACK_ABOVE_COLUMNS or after.shape[1] > STACK_ABOVE_COLUMNS
     left, right = (st.container(), st.container()) if stacked else st.columns(2)
     with left:
-        _show(before, "Entrada", rows=diff.removed_rows, row_css=RED)
+        _show(before, t("Input"), rows=diff.removed_rows, row_css=RED)
     with right:
-        _show(after, f"Resultado (dataset `{result['output']}`)" if result["output"] else "Resultado",
+        _show(after, t("Result (dataset `{name}`)", name=result["output"]) if result["output"] else t("Result"),
               new_columns=diff.new_columns, changed=diff.changed, rows=diff.added_rows, row_css=GREEN)
-    st.caption("🟩 nuevo · 🟨 modificado · 🟥 eliminado · None = valor faltante")
+    st.caption(t("🟩 new · 🟨 changed · 🟥 removed · None = missing value"))
 
     used = guides.datasets_used(spec.name, result["kwargs"] or {})
     if used:
-        with st.expander("Otros datasets usados en el ejemplo: " + ", ".join(f"`{a}`" for a in used)):
+        with st.expander(t("Other datasets used in the example: {names}",
+                           names=", ".join(f"`{a}`" for a in used))):
             extras = guides.extra_datasets()
             for alias in used:
                 if alias in extras:
-                    st.markdown(f"`{alias}`: {guides.EXTRA_DESCRIPTIONS.get(alias, '')}")
+                    st.markdown(f"`{alias}`: {guides.extra_description(alias, lang())}")
                     st.dataframe(styled(eng.to_pandas(extras[alias])), hide_index=True, use_container_width=True)
     if registry.get(spec.name).is_preset:
         steps = guides.expansion(spec.name, result["kwargs"] or {})
         text = "\n".join(f"{s['function']}({', '.join(f'{k}={v!r}' for k, v in s['kwargs'].items())})"
                          for s in steps)
-        st.markdown("**Por dentro**: este preset es un atajo que se ejecuta como:")
+        st.markdown(t("**Under the hood**: this preset is a shortcut that runs as:"))
         st.code(text, language="python")
 
 
 def _render_code(spec, params, result):
-    st.markdown("#### El mismo paso en código")
+    st.markdown("#### " + t("The same step in code"))
     used = guides.datasets_used(spec.name, result["kwargs"] or {})
     tabs = st.tabs(["Python (Databroom)", "Pipeline JSON", "CLI"] + [label for _, label, _ in LANGUAGE_TABS])
     with tabs[0]:
         st.code(guides.api_snippet(spec.name, params, used), language="python")
     with tabs[1]:
-        st.caption("Así queda el paso en un pipeline guardado (.json).")
+        st.caption(t("This is how the step looks in a saved pipeline (.json)."))
         st.code(guides.json_snippet(spec.name, result["kwargs"] or {}), language="json")
     with tabs[2]:
         st.code(guides.cli_snippet(spec.name, params, used), language="bash")
@@ -333,35 +348,38 @@ def _render_code(spec, params, result):
         with tab:
             entry = code.get(lang) or {}
             if entry.get("problem"):
-                st.warning(f"No se traduce a {label} con la misma semántica: {entry['problem']}. El script "
-                           f"exportado se detiene en este paso en vez de dar otro resultado.")
+                st.warning(t("It does not translate to {language} with the same semantics: {problem}. The "
+                             "exported script stops at this step instead of giving a different result.",
+                             language=label, problem=entry["problem"]))
             elif entry.get("code"):
                 st.code(entry["code"], language=highlight)
 
 
 def _render_reference(spec):
-    rows = guides.param_table(spec)
+    rows = guides.param_table(spec, lang())
     if rows:
-        with st.expander("📖 Referencia de parámetros"):
-            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        with st.expander("📖 " + t("Parameter reference")):
+            table = pd.DataFrame(rows, columns=list(guides.PARAM_TABLE_COLUMNS))
+            table.columns = [t(c.capitalize()) for c in guides.PARAM_TABLE_COLUMNS]
+            st.dataframe(table, hide_index=True, use_container_width=True)
 
 
 def _render_use_on_my_data(spec, params, broom):
     sent = st.session_state.get("guide_sent")
     if broom is None:
-        st.caption("Carga un archivo en la barra lateral para aplicar esta operación a tus datos.")
+        st.caption(t("Load a file in the sidebar to apply this operation to your data."))
         return
     if spec.legacy:
-        st.caption("Esta operación original está en la barra lateral, en su propia sección.")
+        st.caption(t("This original operation is in the sidebar, in its own section."))
         return
     columns = [str(c) for c in eng.columns(broom.get_df())]
-    st.button("📋 Usar esta operación con mis datos", key=f"guide_send_{spec.name}", on_click=send_to_sidebar,
+    st.button("📋 " + t("Use this operation on my data"), key=f"guide_send_{spec.name}", on_click=send_to_sidebar,
               args=(spec.name, params, columns, list(broom.datasets)),
-              help="Carga la operación y estos parámetros en el formulario «📚 Catálogo de operaciones» de la "
-                   "barra lateral, para revisarlos y aplicarlos a tus datos.")
+              help=t("Loads the operation and these parameters into the sidebar's «📚 Operation catalog» form, "
+                     "so you can review them and apply them to your data."))
     if sent and sent.get("name") == spec.name:
-        msg = "Listo: abre «📚 Catálogo de operaciones» en la barra lateral, revisa los parámetros y pulsa Aplicar."
+        msg = t("Done: open «📚 Operation catalog» in the sidebar, review the parameters and press Apply.")
         if sent["skipped"]:
-            msg += " Ajusta allí: " + ", ".join(f"`{p}`" for p in sent["skipped"]) + \
-                   " (usaban columnas o datasets que tus datos no tienen)."
+            msg += " " + t("Adjust there: {names} (they used columns or datasets your data does not have).",
+                           names=", ".join(f"`{p}`" for p in sent["skipped"]))
         st.success(msg)

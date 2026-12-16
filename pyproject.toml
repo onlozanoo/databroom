@@ -113,7 +113,7 @@ databroom = "databroom.cli.main:cli_main"
 databroom_gui = "databroom.gui.app:main"
 
 [tool.setuptools]
-packages = ["databroom", "databroom.cli", "databroom.core", "databroom.core.backends", "databroom.core.backends.pandas", "databroom.core.backends.polars", "databroom.core.expr", "databroom.core.ops", "databroom.gui", "databroom.gui.components", "databroom.gui.utils", "databroom.gui.config", "databroom.generators", "databroom.generators.emitters"]
+packages = ["databroom", "databroom.cli", "databroom.core", "databroom.core.backends", "databroom.core.backends.pandas", "databroom.core.backends.polars", "databroom.core.expr", "databroom.core.ops", "databroom.gui", "databroom.i18n", "databroom.gui.components", "databroom.gui.utils", "databroom.gui.config", "databroom.generators", "databroom.generators.emitters"]
 
 [tool.setuptools.package-data]
 databroom = [
