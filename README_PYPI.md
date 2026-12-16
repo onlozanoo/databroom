@@ -1,0 +1,163 @@
+# Databroom
+
+Clean and prepare messy DataFrames from the CLI, an interactive GUI or Python, and export every step as
+reproducible code: Databroom, pandas, polars, R (tidyverse) or SQL Server (T-SQL).
+
+## Why Databroom?
+
+**Manual pandas approach:**
+```python
+# 15+ lines of repetitive code
+import pandas as pd
+import unicodedata
+
+df = pd.read_csv("messy_data.csv")
+# Remove empty columns
+df = df.loc[:, df.isnull().mean() < 0.9]
+# Clean column names
+df.columns = df.columns.str.lower().str.replace(' ', '_')
+# Remove accents from text values
+def clean_text(text):
+    if pd.isna(text): return text
+    return ''.join(c for c in unicodedata.normalize('NFKD', str(text))
+                   if not unicodedata.combining(c))
+for col in df.select_dtypes(include=['object']).columns:
+    df[col] = df[col].apply(clean_text)
+df.to_csv("clean_data.csv", index=False)
+```
+
+**Databroom approach:**
+```bash
+# One-liner equivalent, plus the script that reproduces it
+databroom clean messy_data.csv --clean-all --output-file clean_data.csv --output-code clean.py
+```
+
+## Installation
+
+```bash
+pip install databroom
+```
+
+## What's new in 0.5
+
+- **Operation catalog**: 51 operations for selection, cleaning, standardization, structure, joins and
+  concatenation, aggregation, time series, transformations and validation, covering a 44-item data
+  preparation and validation catalog (`databroom catalog`).
+- **Code export to five targets**: Databroom, pandas, polars, R (tidyverse) and SQL Server (T-SQL). A step
+  that cannot be translated with the same semantics stops the script instead of producing different results.
+- **pandas or polars engine**: picked automatically from the file size (polars from 50 MB), or forced with
+  `--engine`. Parquet input/output and `databroom convert` for much faster reloads.
+- **Safe expressions** for filters, derived columns, conditional rules and validations (whitelisted syntax,
+  never `eval`).
+- **Named datasets** for joins, reconciliations and referential integrity checks.
+- **GUI "Learn" tab**: an interactive example of every operation on demo data, with the result highlighted
+  and the equivalent code in every language.
+- **GUI in English or Spanish**: switch at the top of the sidebar, or open it with `?lang=es`.
+
+## Quick Start
+
+### Command Line Interface
+
+```bash
+# Full cleaning pipeline
+databroom clean data.csv --clean-all --output-file cleaned.csv
+
+# Any catalog operation, repeatable, with JSON parameters
+databroom clean loans.csv \
+  --step 'filter_rows={"where": "balance > 0 and segment in [\"retail\", \"sme\"]"}' \
+  --step 'derive={"expressions": {"ead": "balance * ccf"}}' \
+  --output-file clean.csv
+
+# Join with another file registered as a named dataset
+databroom clean loans.csv --dataset clients=clients.csv \
+  --step 'join={"other": "clients", "on": ["client_id"], "how": "left"}' -o joined.csv
+
+# Generate the same steps as polars, R or SQL Server code
+databroom clean data.csv --clean-all --output-code clean.R --lang r
+databroom clean loans.csv --step 'filter_rows={"where": "balance > 0"}' --output-code clean.sql --lang sql
+
+# Discover operations (with runnable demos)
+databroom list
+databroom list handle_missing --demo
+
+# Launch the interactive GUI
+databroom gui
+```
+
+### Python API
+
+```python
+from databroom import Broom
+
+broom = Broom.from_file("loans.csv")          # CSV, TSV, Excel, JSON, Parquet
+broom.clean_columns()
+broom.handle_missing(strategy="median", columns=["balance"], group_by=["segment"])
+broom.filter_rows(where="days_past_due < 90")
+broom.validate(checks=[{"type": "unique", "columns": ["loan_id"]}], mode="summary", output="quality")
+
+df = broom.get_df()
+report = broom.get_dataset("quality")
+broom.save("clean.parquet")
+```
+
+## CLI commands
+
+| Command | What it does |
+|---|---|
+| `databroom clean` | Apply operations to a file, save the result, the generated code and the pipeline |
+| `databroom run` | Run a saved pipeline (JSON) on another file |
+| `databroom convert` | Convert a data file to Parquet |
+| `databroom list` | List operations by category, or explain one (`--demo` runs its examples) |
+| `databroom catalog` | Show the 44-item coverage catalog (`--check` runs every example on both engines) |
+| `databroom gui` | Launch the Streamlit GUI |
+
+Common `clean` options:
+
+```bash
+# Smart operations
+--clean-all / --clean-columns / --clean-rows
+--promote-headers --promote-headers-row-index 1 --promote-headers-keep-row
+
+# Catalog operations and datasets
+--step 'name={"param": value}'   # repeatable
+--dataset alias=path            # repeatable
+
+# Engine
+--engine auto|pandas|polars --save-parquet
+
+# Output
+--output-file clean.csv         # CSV, Excel, JSON or Parquet
+--output-code script.py         # generated code
+--lang py|pandas|polars|r|sql   # code language
+--pipeline-file pipeline.json   # reusable pipeline
+```
+
+## GUI Interface
+
+```bash
+databroom gui
+# Opens http://localhost:8501
+```
+
+- Drag & drop upload with import preview (CSV, Excel, JSON, Parquet, pickle after explicit consent)
+- Every catalog operation as a form, plus quick cleaning, column reordering and step back / reset
+- Validation results and named datasets in their own tab
+- Code export in five languages and downloadable pipelines
+- "Learn" tab with an interactive example of every operation
+- English / Spanish interface
+
+## Method Chaining
+
+```python
+from databroom import Broom
+
+df = (Broom.from_csv("messy_data.csv")
+      .promote_headers(row_index=1)
+      .clean_columns(empty_threshold=0.8)
+      .clean_rows(snakecase=False)
+      .get_df())
+```
+
+## License
+
+MIT License - see LICENSE file for details.
