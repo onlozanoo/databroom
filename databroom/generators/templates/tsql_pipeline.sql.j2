@@ -1,0 +1,56 @@
+-- =========================================
+-- Databroom - Automated Data Cleaning and Preparation
+-- Date: {{ date }}
+-- Target: SQL Server 2019+ (T-SQL)
+-- =========================================
+-- Each step writes a temporary table (#s1, #s2, ...). The hidden column
+-- [_db_row] keeps the row order of the source data.
+{% if not sql_order_column %}
+-- NOTE: SQL tables have no intrinsic order. Set the ORDER BY below to the
+-- column that defines the original row order when operations depend on it.
+{% endif %}
+SET NOCOUNT ON;
+
+-- Remove temporary tables left by a previous run. This is a separate batch so
+-- the steps below are compiled against the new tables.
+{% for table in temp_tables %}
+DROP TABLE IF EXISTS {{ table }};
+{% endfor %}
+{% for alias in datasets %}
+DROP TABLE IF EXISTS #ds_{{ alias }};
+{% endfor %}
+GO
+
+SET NOCOUNT ON;
+
+-- Source data (adjust the table name)
+DROP TABLE IF EXISTS #s0;
+SELECT ROW_NUMBER() OVER (ORDER BY {{ order_expr }}) AS [_db_row], {{ initial_columns }}
+INTO #s0
+FROM {{ source_table }};
+{% for alias, source in datasets.items() %}
+
+-- Named dataset "{{ alias }}" (adjust the table name)
+DROP TABLE IF EXISTS #ds_{{ alias }};
+SELECT ROW_NUMBER() OVER (ORDER BY {{ order_expr }}) AS [_db_row], *
+INTO #ds_{{ alias }}
+FROM [dbo].[{{ alias }}];
+{% endfor %}
+
+{{ steps }}
+
+-- Result
+SELECT {{ final_columns }}
+FROM {{ final_table }}
+ORDER BY [_db_row];
+{% for alias, columns in outputs %}
+
+-- Dataset "{{ alias }}"
+SELECT {{ columns }}
+FROM #ds_{{ alias }}
+ORDER BY [_db_row];
+{% endfor %}
+
+-- =========================================
+-- End of Databroom script
+-- =========================================

@@ -54,8 +54,9 @@ for method_name in Broom_methods:
     }
 
 # CLI configurations
-SUPPORTED_LANGUAGES = ['py', 'python', 'r']
-SUPPORTED_INPUT_FORMATS = ['.csv', '.xlsx', '.xls', '.json', '.parquet']
+SUPPORTED_LANGUAGES = ['py', 'python', 'pandas', 'polars', 'r', 'sql', 'tsql']
+SUPPORTED_INPUT_FORMATS = ['.csv', '.tsv', '.txt', '.xlsx', '.xls', '.json', '.ndjson', '.jsonl', '.parquet', '.pq',
+                           '.pkl', '.pickle']
 SUPPORTED_OUTPUT_FORMATS = ['.csv', '.xlsx', '.json', '.parquet']
 SUPPORTED_ENGINES = ['auto', 'pandas', 'polars']
 
@@ -65,7 +66,9 @@ FILE_TYPE_MAPPING = {
     '.xlsx': 'excel', 
     '.xls': 'excel',
     '.json': 'json',
-    '.parquet': 'parquet'
+    '.parquet': 'parquet',
+    '.pkl': 'pickle',
+    '.pickle': 'pickle'
 }
 
 # Rich console configuration

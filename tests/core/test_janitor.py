@@ -53,7 +53,7 @@ class TestJanitorInitialization:
     def test_from_csv_invalid_file_raises_error(self):
         """Test that invalid file path raises error."""
         with pytest.raises(ValueError):
-            Janitor.from_csv("nonexistent_file.csv")
+            Broom.from_csv("nonexistent_file.csv")
 
     def test_from_excel_file(self, test_data_dir):
         """Test Janitor initialization from Excel file."""
@@ -98,7 +98,7 @@ class TestJanitorOperations:
         final_cols = len(janitor.get_df().columns)
         assert final_cols < original_cols  # Empty column should be removed
         assert len(janitor.get_history()) == 1
-        assert 'remove_empty_cols' in janitor.get_history()[0]
+        assert janitor.get_history()[0]['function'] == 'remove_empty_cols'
 
     def test_remove_empty_rows_operation(self, sample_dirty_data):
         """Test remove_empty_rows operation."""
@@ -111,7 +111,7 @@ class TestJanitorOperations:
         # Assert
         assert result is janitor
         assert len(janitor.get_history()) == 1
-        assert 'remove_empty_rows' in janitor.get_history()[0]
+        assert janitor.get_history()[0]['function'] == 'remove_empty_rows'
 
     def test_standardize_column_names_operation(self, sample_dirty_data):
         """Test standardize_column_names operation."""
@@ -141,7 +141,7 @@ class TestJanitorOperations:
         # Assert
         assert result is janitor
         assert len(janitor.get_history()) == 1
-        assert 'normalize_column_names' in janitor.get_history()[0]
+        assert janitor.get_history()[0]['function'] == 'normalize_column_names'
 
 class TestJanitorChaining:
     def test_method_chaining(self, sample_dirty_data):
@@ -161,9 +161,9 @@ class TestJanitorChaining:
         assert len(janitor.get_history()) == 3
         # Verify each operation was recorded
         history = janitor.get_history()
-        assert any('remove_empty_cols' in h for h in history)
-        assert any('standardize_column_names' in h for h in history)
-        assert any('normalize_column_names' in h for h in history)
+        assert any(h['function'] == 'remove_empty_cols' for h in history)
+        assert any(h['function'] == 'standardize_column_names' for h in history)
+        assert any(h['function'] == 'normalize_column_names' for h in history)
 
     def test_chaining_preserves_data_integrity(self, sample_clean_data):
         """Test that chaining operations preserves data integrity."""
@@ -195,9 +195,9 @@ class TestJanitorHistory:
         # Assert
         history = janitor.get_history()
         assert len(history) == 2
-        assert 'remove_empty_cols' in history[0]
-        assert 'threshold=0.5' in history[0]
-        assert 'standardize_column_names' in history[1]
+        assert history[0]['function'] == 'remove_empty_cols'
+        assert history[0]['kwargs']['threshold'] == 0.5
+        assert history[1]['function'] == 'standardize_column_names'
 
     @pytest.mark.skip(reason="History format en desarrollo - verificar formato exacto")
     def test_history_contains_parameters(self, sample_clean_data):
@@ -211,7 +211,7 @@ class TestJanitorHistory:
         # Assert
         history = janitor.get_history()
         assert len(history) == 1
-        assert 'threshold=0.7' in history[0]
+        assert history[0]['kwargs']['threshold'] == 0.7
 
     def test_get_history_returns_copy(self, sample_clean_data):
         """Test that get_history returns a copy, not reference."""

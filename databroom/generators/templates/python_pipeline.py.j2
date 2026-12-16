@@ -14,6 +14,13 @@ df = Broom.from_file("{{ filename or 'your_data_file.csv' }}", engine="{{ engine
 df = Broom.from_file("{{ filename or 'your_data_file.csv' }}")
 {% endif %}
 print(f"Loaded with {df.engine} - original shape: {df.get_df().shape}")
+{% if datasets %}
+
+# Named datasets used by multi-table operations (adjust the paths if needed)
+{% for alias, source in datasets.items() %}
+df.add_dataset("{{ alias }}", "{{ (source or {}).get('path') or (alias ~ '.csv') }}")
+{% endfor %}
+{% endif %}
 
 # Apply cleaning operations
 {{steps}}

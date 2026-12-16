@@ -75,6 +75,8 @@ def validate_engine(engine: str) -> bool:
 def load_dataframe(file_path: str, engine: str = "auto",
                    polars_threshold_mb: Optional[float] = None, **kwargs) -> Optional[Broom]:
     """Loads DataFrame using Broom factory methods (engine picked from the file size when 'auto')"""
+    if not kwargs.get("trust_pickle"):
+        kwargs.pop("trust_pickle", None)
     try:
         with warnings.catch_warnings():
             # The CLI shows its own notice for the Parquet bridge (see show_fallback_notice)
@@ -142,29 +144,89 @@ def save_dataframe(df, output_path: str) -> bool:
         return False
 
 def generate_and_save_code(broom: Broom, output_path: str, language: str,
-                           data_file: Optional[str] = None) -> bool:
-    """Generates and saves code using CodeGenerator"""
+                           data_file: Optional[str] = None, strict: bool = True) -> bool:
+    """Generates and saves code (python/Broom, pandas, polars, R or SQL Server)."""
+    from databroom.generators.base import UntranslatableStepError
+
     try:
-        # Normalize language
-        lang_map = {'py': 'python', 'python': 'python', 'r': 'r'}
-        lang = lang_map.get(language.lower(), 'python')
-        
-        if lang not in SUPPORTED_LANGUAGES:
-            console.print(f"Unsupported language: {language}", style="red")
+        if language.lower() not in SUPPORTED_LANGUAGES:
+            console.print(f"Unsupported language: {language}. Use one of: {', '.join(SUPPORTED_LANGUAGES)}",
+                          style="red")
             return False
-        
-        # Generate code using Jinja2 templates
-        generator = CodeGenerator(language=lang)
-        generator.load_history(broom.get_history())
+        generator = CodeGenerator(language=language)
+        generator.load_history(broom.get_history(), datasets=broom.pipeline.datasets.sources())
         pinned_engine = broom.engine if broom.load_report and broom.load_report.reason.startswith("engine forced") else None
-        generator.export_code(output_path, data_filename=data_file, engine=pinned_engine)
-        
+        generator.export_code(output_path, data_filename=data_file, engine=pinned_engine, strict=strict)
         console.print(MESSAGES['saved_code'].format(path=output_path), style="green")
         return True
-        
+    except UntranslatableStepError as e:
+        console.print(f"Cannot generate code: {e}", style="red")
+        for index, op, reason in e.problems:
+            console.print(f"  step {index} ({op}): {reason}", style="yellow")
+        console.print("Use --allow-partial-code to write the script with an explicit stop at those steps.",
+                      style="dim")
+        return False
     except Exception as e:
         console.print(f"Error generating code: {e}", style="red")
         return False
+
+
+def parse_step(text: str):
+    """'operation' or 'operation={"param": value}' (also 'operation:{...}') -> (operation, params)."""
+    import json
+
+    from databroom.core import registry
+
+    text = text.strip()
+    name, params = text, {}
+    for sep in ("=", ":"):
+        if sep in text:
+            head, tail = text.split(sep, 1)
+            if tail.strip().startswith("{"):
+                name = head.strip()
+                try:
+                    params = json.loads(tail)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"Invalid JSON parameters for step '{name}': {exc}") from None
+                break
+    if not isinstance(params, dict):
+        raise ValueError(f"Parameters for step '{name}' must be a JSON object")
+    if not registry.exists(name):
+        raise ValueError(f"Unknown operation '{name}'. Run 'databroom list' to see the operations")
+    return name, params
+
+
+def apply_steps(broom: Broom, steps, verbose: bool = False) -> bool:
+    """Apply --step operations in order; stops at the first error."""
+    for text in steps or []:
+        try:
+            name, params = parse_step(text)
+            broom.apply(name, **params)
+            if verbose:
+                console.print(f"{name} applied - shape {broom.get_df().shape}", style="green")
+        except Exception as e:
+            console.print(f"Error in step '{text}': {e}", style="red")
+            return False
+    return True
+
+
+def register_datasets(broom: Broom, specs, trust_pickle: bool = False) -> bool:
+    """--dataset alias=path (repeatable)."""
+    for spec in specs or []:
+        if "=" not in spec:
+            console.print(f"Invalid --dataset '{spec}': use alias=path", style="red")
+            return False
+        alias, path = (part.strip() for part in spec.split("=", 1))
+        if not os.path.exists(path):
+            console.print(MESSAGES['file_not_found'].format(path=path), style="red")
+            return False
+        try:
+            options = {"trust_pickle": True} if trust_pickle and path.lower().endswith((".pkl", ".pickle")) else {}
+            broom.add_dataset(alias, path, **options)
+        except Exception as e:
+            console.print(f"Error loading dataset '{alias}': {e}", style="red")
+            return False
+    return True
 
 def show_dataframe_info(df, title: str = "DataFrame Info"):
     """Displays DataFrame information in table format (pandas or polars)"""

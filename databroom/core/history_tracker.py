@@ -10,6 +10,39 @@ from databroom.core.debug_logger import debug_log
 from databroom.core.engine import is_dataframe, percent_missing
 
 
+def schema_of(df):
+    """Column names and dtype labels of a DataFrame (used by the code generators)."""
+    return list(df.columns), [str(dtype) for dtype in df.dtypes]
+
+
+def build_log_entry(function_name, args, kwargs, before_df=None, after_df=None, extra=None):
+    """
+    Build a history record.
+
+    ``function``, ``args`` and ``kwargs`` are the reproducible part (saved in
+    pipeline files); the rest is metadata for display and code generation.
+    """
+    entry = {
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "function": function_name,
+        "args": tuple(args),
+        "kwargs": dict(kwargs),
+        "shape_change": {
+            "before": before_df.shape if is_dataframe(before_df) else None,
+            "after": after_df.shape if is_dataframe(after_df) else None,
+        },
+        "percent_missing_before": percent_missing(before_df) if is_dataframe(before_df) else None,
+        "percent_missing_after": percent_missing(after_df) if is_dataframe(after_df) else None,
+    }
+    if is_dataframe(before_df):
+        entry["columns_before"], entry["dtypes_before"] = schema_of(before_df)
+    if is_dataframe(after_df):
+        entry["columns_after"], entry["dtypes_after"] = schema_of(after_df)
+    if extra:
+        entry.update(extra)
+    return entry
+
+
 def CleaningCommand(function=None, history_list=None):
     """
     Decorator that automatically tracks DataFrame cleaning operations.

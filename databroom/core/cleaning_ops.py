@@ -155,5 +155,48 @@ def normalize_values(df):
 
 
 def standardize_values(df, columns: Optional[List[str]] = None):
-    """Legacy function - Use clean_rows() instead."""
-    return clean_rows(df, clean_text=True, remove_accents=True, snakecase=True)
+    """Legacy function - Use clean_rows() instead. ``columns`` limits the text cleaning to those columns."""
+    if columns is None:
+        return clean_rows(df, clean_text=True, remove_accents=True, snakecase=True)
+    cols = _check_columns_exist(df, columns, "standardizing")
+    result = clean_rows(df, remove_empty=True, clean_text=False)
+    cleaned = clean_rows(keep_columns(result, cols), remove_empty=False, clean_text=True,
+                         remove_accents=True, snakecase=True)
+    return _engine.replace_columns(result, cleaned)
+
+
+# ---------------------------------------------------------------------------
+# Registration
+# ---------------------------------------------------------------------------
+# The original operations keep their identifiers and parameters exactly as they
+# were (pipelines saved by older versions must keep working). Catalog
+# operations live in databroom.core.ops and are re-exported here so that
+# ``getattr(cleaning_ops, name)`` works for every registered operation.
+
+from databroom.core import registry as _registry  # noqa: E402
+
+for _func, _category in (
+    (remove_empty_cols, "cleaning"),
+    (remove_empty_rows, "cleaning"),
+    (clean_columns, "structure"),
+    (clean_rows, "cleaning"),
+    (rename_column, "structure"),
+    (reorder_columns, "structure"),
+    (drop_columns, "selection"),
+    (keep_columns, "selection"),
+    (promote_headers, "structure"),
+    (remove_n_rows, "structure"),
+    (clean_all, "cleaning"),
+    (standardize_column_names, "structure"),
+    (normalize_column_names, "structure"),
+    (normalize_values, "cleaning"),
+    (standardize_values, "cleaning"),
+):
+    _registry.register_legacy(_func, _category)
+
+from databroom.core import ops as _ops  # noqa: E402,F401  (registers catalog operations)
+
+for _spec in _registry.all_operations(include_legacy=False):
+    globals()[_spec.name] = _spec.func
+
+LEGACY_OPERATIONS = tuple(s.name for s in _registry.all_operations() if s.legacy)

@@ -1,379 +1,183 @@
-import pandas as pd
-import os
-import re
-import sys
-from pathlib import Path
-import ast
-from jinja2 import Environment, FileSystemLoader
+# databroom/generators/base.py
+"""
+Code generation from a pipeline history.
+
+Targets:
+
+- ``python`` (alias ``py``, ``broom``): replays the pipeline with the Broom API.
+- ``pandas``: plain pandas code (no databroom dependency).
+- ``polars``: plain polars code (no databroom dependency).
+- ``R`` (alias ``r``): tidyverse code.
+- ``sql`` (alias ``tsql``): SQL Server (T-SQL, 2019+) script.
+
+Every step is translated by the emitter of the target language
+(:mod:`databroom.generators.emitters`). Steps that cannot be translated
+faithfully raise :class:`UntranslatableStepError` (``strict=True``, the
+default) or produce an explicit stop in the script (``strict=False``); they
+never produce code with different semantics.
+"""
+
 from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-# Development path setup (only when run directly)
-if __name__ == "__main__":# and __package__ is None:
-    # Dynamically find the project root
-    def find_project_root():
-        """Find the project root by searching for pyproject.toml upwards."""
-        current_path = Path(__file__).resolve()
-        for parent in current_path.parents:
-            if (parent / 'pyproject.toml').exists():
-                return parent
-        # If pyproject.toml is not found, use the current directory
-        return current_path.parent.parent.parent
-    
-    # Add the project root to the path
-    project_root = find_project_root()
-    if str(project_root) not in sys.path:
-        sys.path.insert(0, str(project_root))
+from jinja2 import Environment, FileSystemLoader
 
-from databroom import Broom 
+from databroom.core import registry
+from databroom.generators.emitters import (
+    EmitState,
+    Unsupported,
+    UntranslatableStepError,
+    get_emitter,
+    lower,
+    steps_from_history,
+)
+
+TEMPLATES_DIR = Path(__file__).parent / "templates"
+
+LANGUAGE_ALIASES = {
+    "python": "broom",
+    "py": "broom",
+    "broom": "broom",
+    "pandas": "pandas",
+    "polars": "polars",
+    "r": "r",
+    "sql": "tsql",
+    "tsql": "tsql",
+    "t-sql": "tsql",
+    "sqlserver": "tsql",
+}
+
+LANGUAGE_LABELS = {
+    "broom": "Python (Databroom)",
+    "pandas": "Python (pandas)",
+    "polars": "Python (polars)",
+    "r": "R (tidyverse)",
+    "tsql": "SQL Server (T-SQL)",
+}
+
+
+def resolve_language(language: str) -> str:
+    key = str(language).strip().lower()
+    if key not in LANGUAGE_ALIASES:
+        raise ValueError(
+            f"Unsupported language '{language}'. Use one of: {', '.join(sorted(LANGUAGE_ALIASES))}"
+        )
+    return LANGUAGE_ALIASES[key]
+
 
 class CodeGenerator:
     def __init__(self, language):
-        # Accept 'r' as well as 'R' (the CLI passes the lowercase form)
-        self.language = 'R' if str(language).lower() == 'r' else language
-        self.history = {}
+        self.target = resolve_language(language)
+        # Kept for backward compatibility ('python' / 'R' / new targets)
+        self.language = {"broom": "python", "r": "R"}.get(self.target, self.target)
+        self.module = get_emitter(self.target)
+        self.history = []        # [(function, kwargs)] - backward compatible view
+        self.records = []        # full history records
+        self.datasets = {}
         self.templates, self.templates_path = self._load_templates()
-        
-        # Define default values for each function to omit them from generated code
-        self.function_defaults = {
-            'clean_columns': {
-                'remove_empty': True,
-                'empty_threshold': 0.9,
-                'snake_case': True,
-                'remove_accents': True
-            },
-            'clean_rows': {
-                'remove_empty': True,
-                'clean_text': True,
-                'remove_accents': True,
-                'snakecase': True
-            },
-            'remove_empty_cols': {
-                'threshold': 0.9
-            },
-            'remove_empty_rows': {
-                'threshold': 0.9
-            },
-            'standardize_column_names': {},
-            'normalize_column_names': {},
-            'normalize_values': {},
-            'standardize_values': {},
-            'promote_headers': {
-                'row_index': 0,
-                'drop_promoted_row': True
-            },
-            'rename_column': {},
-            'reorder_columns': {},
-            'drop_columns': {},
-            'keep_columns': {}
-        }
+        self.problems = []
 
-    def _format_r_identifier(self, name: str) -> str:
-        """Format column names for safe use in tidyverse verbs."""
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name or ""):
-            return name
-        escaped = (name or "").replace("`", "``")
-        return f"`{escaped}`"
+    @property
+    def function_defaults(self) -> Dict[str, Dict[str, Any]]:
+        """Default parameter values of every operation (from the registry)."""
+        return {spec.name: spec.defaults() for spec in registry.all_operations()}
 
-    def _format_r_string(self, value: str) -> str:
-        """Quote a string for R code."""
-        escaped = (value or "").replace('"', '\\"')
-        return f"\"{escaped}\""
-
-    def _format_r_string_vector(self, items):
-        quoted = ", ".join(self._format_r_string(item) for item in items)
-        return f"c({quoted})"
-        
     def _load_templates(self):
-        """
-        Load code templates based on the specified language.
-        
-        Returns:
-            list: A list of code templates for the specified language.
-        """
-        
-        current_dir = Path(__file__).parent
-        templates_dir = current_dir / "templates"
-        templates = os.listdir(templates_dir)
-        templates_path = templates[1:]
-        templates = [f.split('.')[0] for f in templates]
-        templates = templates[1:]
-        
-        return templates, templates_path
+        files = sorted(p.name for p in TEMPLATES_DIR.iterdir() if p.suffix == ".j2" and p.name != "macros.j2")
+        return [f.split(".")[0] for f in files], files
 
-    def _freeze_value(self, value):
-        """Convert nested structures into hashable tuples for duplicate checks."""
-        if isinstance(value, dict):
-            return tuple(sorted((key, self._freeze_value(val)) for key, val in value.items()))
-        if isinstance(value, (list, tuple)):
-            return tuple(self._freeze_value(item) for item in value)
-        return value
-
-    def load_history(self, history):
-        
+    def load_history(self, history, datasets: Optional[Dict[str, Dict[str, Any]]] = None):
         """
-        Load the history of generated code.
-        
-        Returns:
-            list: A list of generated code snippets.
-        """
-        
-        # Filter the history to include only code snippets
-        
-        deduplicated_history = []
-        seen_signatures = set()
+        Load the history to translate.
 
-        for snippet in history:
-            func_name = snippet.get('function')
-            if not func_name:
+        Every step is kept, in order: applying an operation twice must produce
+        two calls in the generated code.
+        """
+        records = []
+        for record in history or []:
+            if not isinstance(record, dict) or not record.get("function"):
                 continue
-
-            kwargs = dict(snippet.get('kwargs') or {})
-            args = snippet.get('args') or ()
-            if not isinstance(args, (list, tuple)):
-                args = (args,)
-
-            signature = (
-                func_name,
-                self._freeze_value(tuple(args)),
-                self._freeze_value(kwargs),
-            )
-
-            if signature in seen_signatures:
-                continue
-
-            deduplicated_history.append((func_name, kwargs))
-            seen_signatures.add(signature)
-
-        self.history = deduplicated_history
-        
+            records.append(record)
+        self.records = records
+        self.history = [(r["function"], dict(r.get("kwargs") or {})) for r in records]
+        if datasets is not None:
+            self.datasets = dict(datasets)
         return self.history
-     
+
     def _filter_non_default_params(self, func_name, params_dict):
-        """
-        Filter out parameters that match default values to generate cleaner code.
-        
-        Args:
-            func_name (str): Name of the function
-            params_dict (dict): All parameters passed to the function
-            
-        Returns:
-            dict: Parameters that differ from defaults
-        """
-        defaults = self.function_defaults.get(func_name, {})
-        filtered_params = {}
-        
-        for key, value in params_dict.items():
-            # Only include parameter if it's different from default or not in defaults
-            if key not in defaults or defaults[key] != value:
-                filtered_params[key] = value
-                
-        return filtered_params
-    
-    def generate_code(self):
-        """
-        Generate code based on the loaded history and templates.
-        
-        Returns:
-            str: The generated code as a string.
-        """
-        code = ""
-        
-        if not self.history or self.history == {}:
+        defaults = registry.get(func_name).defaults() if registry.exists(func_name) else {}
+        return {k: v for k, v in params_dict.items() if k not in defaults or defaults[k] != v}
+
+    def translate(self, strict: bool = True):
+        """Return (body, state) for the loaded history."""
+        if not self.records:
             raise ValueError("No history available to generate code.")
-        
-        # Generate code based on the loaded history and templates
-        if self.language == 'python':
-            for func, params_dict in self.history:
-                
-                # Filter out default parameters for cleaner code
-                filtered_params = self._filter_non_default_params(func, params_dict)
-                
-                # Convert dict to string format key=value, separated by comma
-                params_formatted = ', '.join(f"{k}={repr(v)}" for k, v in filtered_params.items())
-                
-                # Build the code line
-                if code == "":
-                    code = f"df = df.{func}({params_formatted})"
-                else:
-                    code += f".{func}({params_formatted})"
-        
-        elif self.language == 'R':
-            code_lines = []
-            for func, params_dict in self.history:
-                
-                # Filter out default parameters for cleaner code
-                filtered_params = self._filter_non_default_params(func, params_dict)
-                
-                # Convert Python cleaning operations to R/tidyverse equivalents
-                r_line = self._python_to_r_operation(func, filtered_params)
-                if r_line:
-                    code_lines.append(r_line)
-            
-            # Join with pipe operator for tidyverse style
-            if code_lines:
-                code = " %>%\n  ".join(code_lines)
-                        
-        return code
-    
-    def _python_to_r_operation(self, func_name, params):
-        """
-        Convert Python cleaning operations to R/tidyverse equivalents.
-        
-        Args:
-            func_name (str): Python function name
-            params (dict): Function parameters
-            
-        Returns:
-            str: R/tidyverse equivalent code
-        """
-        
-        if func_name == 'remove_empty_cols':
-            threshold = params.get('threshold', 0.9)
-            # In R: remove columns where more than (1-threshold) of values are NA
-            na_threshold = 1 - threshold
-            return f"select_if(~ mean(is.na(.)) < {na_threshold})"
-        
-        elif func_name == 'remove_empty_rows':
-            threshold = params.get('threshold', 0.9)
-            if threshold == 1.0:
-               return "filter(!if_all(everything(), is.na))"
-            else:
-               return f"filter(rowMeans(!is.na(.)) >= {threshold})"
-        
-        elif func_name == 'standardize_column_names':
-            return "clean_names(case = 'snake')"
-        
-        elif func_name == 'normalize_column_names':
-            return "rename_with(~ stri_trans_general(., 'Latin-ASCII'))"
-        
-        elif func_name == 'normalize_values':
-            return "mutate(across(where(is.character), ~ stri_trans_general(., 'Latin-ASCII')))"
-        
-        elif func_name == 'standardize_values':
-            return "mutate(across(where(is.character), ~ str_to_lower(str_replace_all(., ' ', '_'))))"
-        
-        elif func_name == 'clean_columns':
-            # For clean_columns, we need to combine multiple operations
-            operations = []
-            if params.get('remove_empty', True):
-                threshold = params.get('empty_threshold', 0.9)
-                na_threshold = 1 - threshold
-                operations.append(f"select_if(~ mean(is.na(.)) < {na_threshold})")
-            if params.get('remove_accents', True):
-                operations.append("rename_with(~ stri_trans_general(., 'Latin-ASCII'))")
-            if params.get('snake_case', True):
-                operations.append("clean_names(case = 'snake')")
-            return " %>%\n  ".join(operations) if operations else "# No column operations needed"
-        
-        elif func_name == 'clean_rows':
-            # For clean_rows, we need to combine multiple operations
-            operations = []
-            if params.get('remove_empty', True):
-                operations.append("filter(!if_all(everything(), is.na))")
-            if params.get('clean_text', True):
-                if params.get('remove_accents', True):
-                    operations.append("mutate(across(where(is.character), ~ stri_trans_general(., 'Latin-ASCII')))")
-                if params.get('snakecase', True):
-                    operations.append("mutate(across(where(is.character), ~ str_to_lower(str_replace_all(., ' ', '_'))))")
-            return " %>%\n  ".join(operations) if operations else "# No row operations needed"
-        
-        elif func_name == 'clean_all':
-            return "# clean_all() combines column and row operations - see individual operations above"
-        
-        elif func_name == 'promote_headers':
-            row_index = params.get('row_index', 0)
-            drop_promoted_row = params.get('drop_promoted_row', True)
-            
-            if row_index == 0 and drop_promoted_row:
-                # Common case: promote first row and remove it
-                return "row_to_names(row_number = 1, remove_row = TRUE)"
-            elif row_index == 0 and not drop_promoted_row:
-                # Promote first row but keep it
-                return "row_to_names(row_number = 1, remove_row = FALSE)"
-            else:
-                # Custom row index
-                r_row_num = row_index + 1  # R is 1-indexed
-                remove_str = "TRUE" if drop_promoted_row else "FALSE"
-                return f"row_to_names(row_number = {r_row_num}, remove_row = {remove_str})"
-        
-        elif func_name == 'rename_column':
-            old_name = params.get('old')
-            new_name = params.get('new')
-            if old_name is None or new_name is None:
-                return "# rename_column requires 'old' and 'new' parameters"
-            return f"rename({self._format_r_identifier(new_name)} = {self._format_r_identifier(old_name)})"
+        steps = steps_from_history(self.records)
+        emitter = self.module.emitter
+        if self.target == "broom":
+            steps = [self.module.non_default(s) for s in steps]
+        elif emitter.lowers:
+            steps = lower(steps)
 
-        elif func_name == 'reorder_columns':
-            columns = params.get('columns') or []
-            if not columns:
-                return "# reorder_columns requires a non-empty column list"
-            ordered = ", ".join(self._format_r_identifier(col) for col in columns)
-            return f"select({ordered}, everything())"
+        state = EmitState(language=self.target, datasets=dict(self.datasets))
+        pieces = []
+        problems = []
+        for step in steps:
+            try:
+                pieces.append((step, emitter.emit(step, state)))
+            except Unsupported as exc:
+                problems.append((step.index, step.origin or step.function, exc.reason))
+                pieces.append((step, exc))
+        self.problems = problems
+        if problems and strict:
+            raise UntranslatableStepError(LANGUAGE_LABELS[self.target], problems)
+        return self.module.assemble(pieces, state), state
 
-        elif func_name == 'drop_columns':
-            columns = params.get('columns') or []
-            if not columns:
-                return "# drop_columns requires a non-empty column list"
-            vector = self._format_r_string_vector(columns)
-            return f"select(-all_of({vector}))"
+    def untranslatable_steps(self):
+        """[(step, operation, reason)] for the loaded history (does not raise)."""
+        self.translate(strict=False)
+        return list(self.problems)
 
-        elif func_name == 'keep_columns':
-            columns = params.get('columns') or []
-            if not columns:
-                return "# keep_columns requires a non-empty column list"
-            vector = self._format_r_string_vector(columns)
-            return f"select(all_of({vector}))"
-        
-        else:
-            # For unknown operations, add a comment
-            return f"# TODO: Implement R equivalent for {func_name}({params})"
-    
-    def export_code(self, filename, data_filename=None, engine=None):
+    def generate_code(self, strict: bool = True):
+        """Generate the code of the steps (without the script header / loading code)."""
+        body, _ = self.translate(strict=strict)
+        return body
+
+    def render_script(self, data_filename=None, engine=None, strict: bool = True, **options) -> str:
         """
-        Export the generated code to a file.
-        
-        Args:
-            filename (str): The name of the file to export the code to.
-            data_filename (str, optional): Data file the script should load.
-            engine (str, optional): Engine to pin in the Python script ('pandas' or 'polars').
+        Generate the complete script.
+
+        SQL options: ``sql_source_table`` (default: the data file name) and
+        ``sql_order_column`` (column that defines the row order of the source
+        table; without it SQL Server's read order is used).
         """
-        
-        templates_dir = Path(__file__).parent / "templates"
-        env = Environment(
-        loader=FileSystemLoader(str(templates_dir)),
-        trim_blocks=True,     # removes significant blank lines
-        lstrip_blocks=True    # trims leading whitespace from blocks
-        )
-        
+        body, state = self.translate(strict=strict)
+        env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)), trim_blocks=True, lstrip_blocks=True)
+        template = env.get_template(self.module.TEMPLATE)
         context = {
-                "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "steps": self.generate_code(),
-                "filename": data_filename,
-                "engine": engine,
-            }
-    
-        if self.language == 'python':
-            template = env.get_template("python_pipeline.py.j2")
-            with open(filename, 'w') as f:
-                f.write(template.render(context))
-        elif self.language == 'R':
-            template = env.get_template("R_pipeline.R.j2")
-            with open(filename, 'w') as f:
-                f.write(template.render(context))
-        
+            "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "steps": body,
+            "filename": data_filename,
+            "engine": engine,
+            "datasets": state.datasets,
+            "helpers": state.helpers,
+            "libraries": state.libraries,
+            "data": state.data,
+        }
+        if hasattr(self.module, "context"):
+            context.update(self.module.context(state))
+        if hasattr(self.module, "source_options"):
+            context.update(self.module.source_options(data_filename, options))
+        context.update(options)
+        return template.render(context)
 
-if __name__ == "__main__":
-    
-    # Example usage
-    # Assuming Broom class and its methods are defined in databroom.core.broom
-    test_df = Broom.from_file('dataset.csv')
-    test_df = test_df.remove_empty_cols(threshold=0.9).standardize_column_names().normalize_column_names().standardize_values()
-    code = CodeGenerator('python')
-    #print(test_df.get_history())
-    print(code.templates)
-    history = code.load_history(test_df.get_history())
-    #print(history)
+    def export_code(self, filename, data_filename=None, engine=None, strict: bool = True, **options):
+        """Write the complete script to ``filename``."""
+        script = self.render_script(data_filename=data_filename, engine=engine, strict=strict, **options)
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(script)
+        return filename
 
-    print(code.generate_code())
-    print(type(test_df))
-    code.export_code(r'..\..\generated_code.py')
+
+__all__ = ["CodeGenerator", "UntranslatableStepError", "LANGUAGE_LABELS", "resolve_language"]

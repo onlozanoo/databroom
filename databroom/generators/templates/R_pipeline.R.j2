@@ -2,25 +2,45 @@
 
 {{ macros.header(date) }}
 
-# Required packages: tidyverse, janitor, stringi
-# Install with: install.packages(c("tidyverse", "janitor", "stringi"))
+# Required packages: tidyverse{% for lib in libraries %}, {{ lib }}{% endfor %}
+
+# Install with: install.packages(c("tidyverse"{% for lib in libraries %}, "{{ lib }}"{% endfor %}))
+# Requires dplyr >= 1.1
 
 library(tidyverse)
-library(janitor)
-library(stringi)
+{% for lib in libraries %}
+library({{ lib }})
+{% endfor %}
 
+{% if r_helpers %}
+# Helper functions (same semantics as Databroom's engines)
+{% for helper in r_helpers %}
+{{ helper }}
+
+{% endfor %}
+{% endif %}
 # Load your dataset
 df_original <- read_csv("{{ filename or 'your_data_file.csv' }}", show_col_types = FALSE)
 cat("Original shape:", nrow(df_original), "rows x", ncol(df_original), "columns\n")
+{% if datasets %}
 
-# Apply cleaning operations using tidyverse pipe syntax
+# Named datasets used by multi-table operations (adjust the paths if needed)
+datasets <- list()
+{% for alias, source in datasets.items() %}
+datasets[["{{ alias }}"]] <- read_csv("{{ (source or {}).get('path') or (alias ~ '.csv') }}", show_col_types = FALSE)
+{% endfor %}
+{% else %}
+datasets <- list()
+{% endif %}
+
+# Apply cleaning operations
+df <- df_original
 {% if steps and steps.strip() %}
-df_cleaned <- df_original %>%
-  {{ steps }}
+{{ steps }}
 {% else %}
 # No cleaning operations applied
-df_cleaned <- df_original
 {% endif %}
+df_cleaned <- df
 
 # Display results
 cat("\nData cleaning completed!\n")

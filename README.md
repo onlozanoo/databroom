@@ -181,6 +181,14 @@ databroom gui
 # Opens http://localhost:8501 in your browser
 ```
 
+New to an operation? The **🎓 Aprende** tab (also available before loading any file) has an interactive
+example for every operation. You can switch between ready-made scenarios, edit the parameters and see:
+- the input and the result, with new, modified and removed values highlighted;
+- the same step as an API call, pipeline JSON, CLI command, and pandas / polars / R / SQL Server code.
+
+From there, **"Usar esta operación con mis datos"** loads the operation into the sidebar form. In the terminal,
+`databroom list <operation> --demo` explains the operation and runs the same examples.
+
 ### GUI Screenshots
 
 
@@ -246,13 +254,18 @@ generator.export_code('my_cleaning_pipeline.py')
 ### **🖥️ Command Line Interface**
 - **Instant cleaning** with intuitive flags and parameters
 - **Batch processing** capabilities for multiple files
-- **Code generation** in Python/pandas and R/tidyverse
-- **Flexible output** formats (CSV, Excel, JSON)
+- **Code generation** in Python (Databroom, plain pandas, plain polars), R/tidyverse and SQL Server (T-SQL)
+- **Any catalog operation** with `--step 'operation={json}'` and named datasets with `--dataset alias=path`
+- **Flexible output** formats (CSV, Excel, JSON, Parquet, clipboard)
 - **Rich help** system with examples and colored output
 - **Verbose mode** for detailed operation feedback
 
 ### **🎨 Interactive GUI**
-- **Drag & drop** file upload (CSV, Excel, JSON)
+- **Drag & drop** file upload (CSV, Excel, JSON, Parquet; pickle after an explicit trust confirmation)
+- **Operation catalog** panel with a form for every operation, plus additional named datasets
+- **Validation & Datasets** tab with validation reports
+- **🎓 Aprende** tab: an interactive example of every operation on demo data (scenarios, editable parameters,
+  highlighted changes, equivalent code in every language)
 - **Live preview** of cleaning operations
 - **Interactive parameter tuning** with sliders and inputs
 - **Real-time code generation** with syntax highlighting
@@ -269,14 +282,45 @@ generator.export_code('my_cleaning_pipeline.py')
 
 ### **🔄 Code Generation**
 - **Complete scripts** with imports, file loading, and execution
-- **Cross-language support** (Python/pandas ↔ R/tidyverse)
+- **Five targets**: Databroom API, plain pandas, plain polars, R/tidyverse and SQL Server (T-SQL)
+- **Faithful by design**: steps that cannot be translated with the same semantics are reported, never
+  silently changed (see [docs/coverage.md](docs/coverage.md))
 - **Template system** for customizable output formats
 - **Reproducible workflows** that can be shared and version controlled
 
 
 ---
 
-## 🧰 Available Cleaning Operations
+## 🧰 Available Operations
+
+Databroom covers a catalog of 44 data preparation and validation operations (selection, cleaning,
+standardization, structure, integration, aggregation, time series, transformation and validation)
+through ~20 generic operations plus presets. Every operation runs on pandas and polars, is stored in
+JSON pipelines and is exported to every code target.
+
+- Reference with parameters and examples: [docs/operations.md](docs/operations.md)
+- Coverage matrix and limitations: [docs/coverage.md](docs/coverage.md) (`databroom catalog --check`)
+- Pipelines, datasets and compatibility: [docs/pipelines.md](docs/pipelines.md)
+
+```python
+from databroom import Broom
+
+broom = (Broom.from_file("loans.csv")
+         .add_dataset("clients", "clients.csv")
+         .normalize_keys(["client_id"])
+         .join("clients", on=["client_id"], how="left", validate="m:1")
+         .handle_missing("median", columns=["balance"], group_by=["segment"])
+         .derive({"ead": "balance * ccf", "expected_loss": "pd * lgd * ead"})
+         .case_when("risk", [{"when": "pd >= 0.2", "then": "high"}], default="low")
+         .lag("balance", group_by=["loan_id"], order_by=["month"])
+         .validate([{"type": "unique", "columns": ["loan_id"]},
+                    {"type": "range", "columns": ["pd", "lgd"], "min": 0, "max": 1},
+                    {"type": "referential", "columns": ["client_id"], "other": "clients"}],
+                   mode="summary", output="quality_report"))
+report = broom.get_dataset("quality_report")
+```
+
+### Original cleaning operations
 
 | Operation | CLI Flag | Purpose |
 |-----------|----------|---------|
@@ -299,8 +343,8 @@ generator.export_code('my_cleaning_pipeline.py')
 
 # Structure Operations
 --promote-headers                    # Convert data row to column headers
---promote-row-index 1                # Row index to promote (default: 0)
---keep-promoted-row                  # Keep the promoted row in data
+--promote-headers-row-index 1        # Row index to promote (default: 0)
+--promote-headers-keep-row           # Keep the promoted row in data
 --rename-column --rename-column-old Producto --rename-column-new Item
 --reorder-columns --reorder-columns-list "id,date,total"
 --drop-columns --drop-columns-list "temp_column,notes"
@@ -315,10 +359,18 @@ generator.export_code('my_cleaning_pipeline.py')
 # Parameters
 --empty-threshold 0.8                # Custom missing value threshold (default: 0.9)
 
+# Catalog operations and datasets
+--step 'filter_rows={"where": "amount > 0"}'   # Any operation (repeatable, applied in order)
+--dataset clients=clients.csv        # Named dataset for joins / reconcile (repeatable)
+--trust-pickle                       # Allow reading .pkl files you trust
+
 # Output options
 --output-file cleaned.csv            # Save cleaned data
 --output-code script.py              # Generate code file
---lang python                        # Code language (python/r)
+--lang py|pandas|polars|r|sql        # Code target (sql = SQL Server)
+--allow-partial-code                 # Write the script even if some steps are untranslatable
+--to-clipboard                       # Copy the result to the clipboard
+--pipeline-file pipeline.json        # Save the pipeline (run it later with 'databroom run')
 
 # Behavior options
 --verbose                            # Detailed output
@@ -350,6 +402,22 @@ databroom clean research_data.csv \
   --lang r
 ```
 
+### **Model Validation Workflow**
+```bash
+# Join, derive and validate; export the same pipeline as SQL Server code
+databroom clean loans.csv --dataset clients=clients.csv \
+  --step 'normalize_keys={"columns": ["client_id"]}' \
+  --step 'join={"other": "clients", "on": ["client_id"], "validate": "m:1"}' \
+  --step 'derive={"expressions": {"expected_loss": "pd * lgd * balance"}}' \
+  --step 'validate={"checks": [{"type": "unique", "columns": ["loan_id"]}], "mode": "flag"}' \
+  -o validated.csv -c pipeline.sql --lang sql --pipeline-file pipeline.json
+
+# Discover operations and the coverage catalog
+databroom list                 # operations by category
+databroom list reconcile       # parameters and example of one operation
+databroom catalog --check      # the 44-item coverage matrix, verified live
+```
+
 ### **Batch Processing Setup**
 ```bash
 # Process multiple files with consistent operations
@@ -371,22 +439,35 @@ Databroom follows a modular architecture designed for extensibility and maintain
 databroom/
 ├── cli/                 # Command line interface (Typer + Rich)
 │   ├── main.py          # Entry point and app configuration
-│   ├── commands.py      # CLI commands (clean, gui, list)
-│   ├── operations.py    # Operation parsing and execution
-│   └── utils.py         # File handling and code generation
-├── core/                # Core cleaning engine
-│   ├── broom.py         # Main API with method chaining
-│   ├── pipeline.py      # Operation coordination and state management  
-│   ├── cleaning_ops.py  # Individual cleaning operations
-│   └── history_tracker.py # Automatic operation tracking
-├── generators/          # Code generation system
-│   ├── base.py          # Template-based code generator
-│   └── templates/       # Jinja2 templates for Python/R
+│   ├── commands.py      # clean, run, convert, list, catalog, gui
+│   ├── operations.py    # Original-operation flags
+│   └── utils.py         # File handling, --step / --dataset, code generation
+├── core/                # Processing engine (all interfaces use it)
+│   ├── broom.py         # Fluent API (methods generated from the registry)
+│   ├── registry.py      # Operation registry: parameter schema, validation, presets
+│   ├── pipeline.py      # Execution, history, step back, named datasets
+│   ├── pipeline_io.py   # Pipeline JSON (v2, migrates v1)
+│   ├── datasets.py      # Named datasets for multi-table operations
+│   ├── catalog.py       # 44-item coverage catalog with runnable examples
+│   ├── cleaning_ops.py  # Original operations (+ re-export of all operations)
+│   ├── ops/             # Catalog operations by family (selection ... validation)
+│   ├── expr/            # Safe expression engine (parser, pandas, polars, printers)
+│   ├── backends/        # pandas and polars implementations (mirrors)
+│   ├── engine.py        # Engine selection (pandas / polars)
+│   ├── guides.py        # Explanations and runnable scenarios of every operation
+│   └── file_io.py       # Readers / writers, Parquet bridge, trusted pickle, clipboard
+├── generators/          # Code generation
+│   ├── base.py          # CodeGenerator (python, pandas, polars, r, sql)
+│   ├── emitters/        # One emitter per target language
+│   └── templates/       # Jinja2 script templates
 ├── gui/                 # Modular Streamlit web interface
 │   ├── app.py           # Main orchestrator (83 lines)
 │   ├── components/      # Reusable UI components
 │   │   ├── file_upload.py    # File upload and processing
 │   │   ├── operations.py     # Data cleaning operations
+│   │   ├── op_forms.py       # Forms generated from the registry (catalog)
+│   │   ├── playground.py     # "Aprende" tab: interactive example of every operation
+│   │   ├── datasets.py       # Additional named datasets
 │   │   ├── controls.py       # Step back, reset, reload controls
 │   │   └── tabs.py          # Data display and export tabs
 │   └── utils/           # GUI utilities
