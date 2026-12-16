@@ -9,7 +9,7 @@ se vuelve a ejecutar sobre los mismos datos u otros, y sirve de base para genera
 {
   "format": "databroom-pipeline",
   "version": 2,
-  "databroom_version": "0.5.0",
+  "databroom_version": "0.6.0",
   "datasets": {
     "clients": {"path": "clients.csv", "file_type": "csv", "read_options": {}}
   },

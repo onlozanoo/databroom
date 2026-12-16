@@ -38,6 +38,15 @@ databroom clean messy_data.csv --clean-all --output-file clean_data.csv --output
 pip install databroom
 ```
 
+## What's new in 0.6
+
+- **Delimited text files**: `.txt` and `.tsv` are read as delimited text. `.tsv` uses tab, and the
+  separator of a `.txt` file is detected (comma, semicolon, tab or pipe). Works in the API, the CLI, Parquet
+  conversion and named datasets, and the generated code passes the separator used.
+- **Custom separator in the GUI**: `.txt` / `.tsv` uploads, with the detected separator pre-selected and a
+  choice of comma, semicolon, tab, pipe, space or any single character.
+- **Column types in the GUI**: the Current Data table shows each column's data type in its header.
+
 ## What's new in 0.5
 
 - **Operation catalog**: 51 operations for selection, cleaning, standardization, structure, joins and
@@ -139,7 +148,7 @@ databroom gui
 # Opens http://localhost:8501
 ```
 
-- Drag & drop upload with import preview (CSV, Excel, JSON, Parquet, pickle after explicit consent)
+- Drag & drop upload with import preview (CSV, TSV, TXT, Excel, JSON, Parquet, pickle after explicit consent)
 - Every catalog operation as a form, plus quick cleaning, column reordering and step back / reset
 - Validation results and named datasets in their own tab
 - Code export in five languages and downloadable pipelines

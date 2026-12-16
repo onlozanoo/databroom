@@ -7,7 +7,7 @@ Format v2 (written by databroom >= 0.5)::
     {
       "format": "databroom-pipeline",
       "version": 2,
-      "databroom_version": "0.5.0",
+      "databroom_version": "0.6.0",
       "datasets": {"clients": {"path": "clients.csv", "file_type": "csv", "read_options": {}}},
       "steps": [{"function": "remove_empty_cols", "args": [], "kwargs": {"threshold": 0.9}}]
     }
