@@ -40,16 +40,16 @@ KINDS = (TRANSFORM, INTEGRATION, VALIDATION)
 
 # Display order and labels of the categories (used by the CLI, GUI and docs)
 CATEGORIES: Dict[str, str] = {
-    "io": "Entrada y salida",
-    "selection": "Selección",
-    "cleaning": "Limpieza",
-    "standardization": "Estandarización",
-    "structure": "Estructuración",
-    "integration": "Integración",
-    "aggregation": "Agregación",
-    "time_series": "Series temporales",
-    "transformation": "Transformación",
-    "validation": "Validación",
+    "io": "Input and output",
+    "selection": "Selection",
+    "cleaning": "Cleaning",
+    "standardization": "Standardization",
+    "structure": "Structure",
+    "integration": "Integration",
+    "aggregation": "Aggregation",
+    "time_series": "Time series",
+    "transformation": "Transformation",
+    "validation": "Validation",
 }
 
 # Old operation identifiers that were renamed: old -> new. Pipelines saved with

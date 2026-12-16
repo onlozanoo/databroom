@@ -89,55 +89,55 @@ Resumen inicial: 1 D, 7 P, 0 C, 36 N.
 
 <!-- matrix:start -->
 
-Generada con `python tools/gen_docs.py` (ejecuta cada ejemplo del catálogo en pandas y polars y genera
-su código en cada lenguaje). `ok`: se ejecuta / se traduce; `n/a`: entrada-salida (API, CLI, GUI).
+Generated with `python tools/gen_docs.py` (runs every catalog example on pandas and polars and
+generates its code in every language). `ok`: runs / translates; `n/a`: input-output (API, CLI, GUI).
 
-| # | Categoría | Operación | Estado | Resuelto por | pandas | polars | Broom | pandas (código) | polars (código) | R | SQL Server |
+| # | Category | Item | Status | Resolved by | pandas | polars | Broom | pandas (code) | polars (code) | R | SQL Server |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | Entrada y salida | Importación de datos | D | Broom.from_file, Broom.from_pickle, Broom.add_dataset | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| 2 | Entrada y salida | Exportación de datos | D | Broom.save, Broom.to_parquet, Broom.to_clipboard | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| 3 | Selección | Selección de variables | D | select_columns, keep_columns, drop_columns | ok | ok | ok | ok | ok | ok | ok |
-| 4 | Selección | Filtrado de observaciones | D | filter_rows | ok | ok | ok | ok | ok | ok | ok |
-| 5 | Limpieza | Tratamiento de valores faltantes | D | handle_missing, remove_empty_rows, remove_empty_cols | ok | ok | ok | ok | ok | ok | ok |
-| 6 | Limpieza | Eliminación de duplicados | D | drop_duplicates | ok | ok | ok | ok | ok | ok | ok |
-| 7 | Limpieza | Normalización de texto | D | transform_text, clean_rows | ok | ok | ok | ok | ok | ok | ok |
-| 8 | Limpieza | Sustitución de valores | D | replace_values, case_when | ok | ok | ok | ok | ok | ok | ok |
-| 9 | Estandarización | Conversión de tipos de datos | D | cast_types | ok | ok | ok | ok | ok | ok | ok |
-| 10 | Estandarización | Transformación de fechas y periodos | D (preset) | date_transform, derive | ok | ok | ok | ok | ok | ok | ok |
-| 11 | Estandarización | Homologación de identificadores | D (preset) | normalize_keys, join | ok | ok | ok | ok | ok | ok | ok |
-| 12 | Estructuración | Renombramiento de variables | D | rename_columns, rename_column, clean_columns | ok | ok | ok | ok | ok | ok | ok |
-| 13 | Estructuración | Reorganización de datos | D | reorder_columns, add_row_index, drop_columns, promote_headers | ok | ok | ok | ok | ok | ok | ok |
-| 14 | Estructuración | Ordenamiento de observaciones | D | sort_rows | ok | ok | ok | ok | ok | ok | ok |
-| 15 | Integración | Concatenación de conjuntos de datos | D | concat | ok | ok | ok | ok | ok | ok | ok |
-| 16 | Integración | Cruce de conjuntos de datos | D | join | ok | ok | ok | ok | ok | ok | ok |
-| 17 | Integración | Producto cartesiano | D | join | ok | ok | ok | ok | ok | ok | ok |
-| 18 | Agregación | Agrupación de observaciones | D | aggregate | ok | ok | ok | ok | ok | ok | ok |
-| 19 | Agregación | Cálculo de estadísticas agregadas | D | aggregate | ok | ok | ok | ok | ok | ok | ok |
-| 20 | Agregación | Cálculo de frecuencias y cardinalidad | D (preset) | value_counts, aggregate | ok | ok | ok | ok | ok | ok | ok |
-| 21 | Agregación | Transformaciones dentro de grupos | D | window | ok | ok | ok | ok | ok | ok | ok |
-| 22 | Series temporales | Generación de rezagos y adelantos | D (preset) | lag, lead, window | ok | ok | ok | ok | ok | ok | ok |
-| 23 | Series temporales | Cálculo de diferencias temporales | D (preset) | date_diff | ok | ok | ok | ok | ok | ok | ok |
-| 24 | Series temporales | Construcción de ventanas temporales | D (preset) | time_window_flag, filter_rows | ok | ok | ok | ok | ok | ok | ok |
-| 25 | Series temporales | Construcción de indicadores acumulados | D (preset) | cumulative_flag, window | ok | ok | ok | ok | ok | ok | ok |
-| 26 | Transformación | Construcción de variables derivadas | D | derive | ok | ok | ok | ok | ok | ok | ok |
-| 27 | Transformación | Recodificación de variables | D | replace_values | ok | ok | ok | ok | ok | ok | ok |
-| 28 | Transformación | Clasificación condicional | D (preset) | case_when, bin_values | ok | ok | ok | ok | ok | ok | ok |
-| 29 | Transformación | Creación de variables indicadoras | D | one_hot, flag | ok | ok | ok | ok | ok | ok | ok |
-| 30 | Transformación | Aplicación de funciones matemáticas | D (preset) | math_transform, derive | ok | ok | ok | ok | ok | ok | ok |
-| 31 | Transformación | Cálculo de razones, tasas y proporciones | D (preset) | ratio | ok | ok | ok | ok | ok | ok | ok |
-| 32 | Transformación | Cálculo de promedios ponderados | D (preset) | weighted_average | ok | ok | ok | ok | ok | ok | ok |
-| 33 | Transformación | Descuento de flujos financieros | D (preset) | discount_cashflow | ok | ok | ok | ok | ok | ok | ok |
-| 34 | Transformación | Aplicación de factores de ajuste | D (preset) | apply_factor | ok | ok | ok | ok | ok | ok | ok |
-| 35 | Transformación | Acumulación de magnitudes | D (preset) | cumulative_sum, aggregate | ok | ok | ok | ok | ok | ok | ok |
-| 36 | Transformación | Aplicación de límites y restricciones | D (preset) | clip_values | ok | ok | ok | ok | ok | ok | ok |
-| 37 | Validación | Comparación de resultados | D | validate | ok | ok | ok | ok | ok | ok | ok |
-| 38 | Validación | Conciliación de registros | D | reconcile | ok | ok | ok | ok | ok | ok | ok |
-| 39 | Validación | Cuantificación de discrepancias | D | reconcile, validate | ok | ok | ok | ok | ok | ok | ok |
-| 40 | Validación | Verificación de unicidad | D | validate | ok | ok | ok | ok | ok | ok | ok |
-| 41 | Validación | Verificación de integridad referencial | D | validate | ok | ok | ok | ok | ok | ok | ok |
-| 42 | Validación | Validación de dominios y formatos | D | validate | ok | ok | ok | ok | ok | ok | ok |
-| 43 | Validación | Validación de consistencia temporal | D | validate | ok | ok | ok | ok | ok | ok | ok |
-| 44 | Validación | Evaluación de completitud | D | validate | ok | ok | ok | ok | ok | ok | ok |
+| 1 | Input and output | Data import | D | Broom.from_file, Broom.from_pickle, Broom.add_dataset | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 2 | Input and output | Data export | D | Broom.save, Broom.to_parquet, Broom.to_clipboard | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 3 | Selection | Variable selection | D | select_columns, keep_columns, drop_columns | ok | ok | ok | ok | ok | ok | ok |
+| 4 | Selection | Observation filtering | D | filter_rows | ok | ok | ok | ok | ok | ok | ok |
+| 5 | Cleaning | Missing value treatment | D | handle_missing, remove_empty_rows, remove_empty_cols | ok | ok | ok | ok | ok | ok | ok |
+| 6 | Cleaning | Duplicate removal | D | drop_duplicates | ok | ok | ok | ok | ok | ok | ok |
+| 7 | Cleaning | Text normalization | D | transform_text, clean_rows | ok | ok | ok | ok | ok | ok | ok |
+| 8 | Cleaning | Value replacement | D | replace_values, case_when | ok | ok | ok | ok | ok | ok | ok |
+| 9 | Standardization | Data type conversion | D | cast_types | ok | ok | ok | ok | ok | ok | ok |
+| 10 | Standardization | Date and period transformation | D (preset) | date_transform, derive | ok | ok | ok | ok | ok | ok | ok |
+| 11 | Standardization | Identifier harmonization | D (preset) | normalize_keys, join | ok | ok | ok | ok | ok | ok | ok |
+| 12 | Structure | Variable renaming | D | rename_columns, rename_column, clean_columns | ok | ok | ok | ok | ok | ok | ok |
+| 13 | Structure | Data reorganization | D | reorder_columns, add_row_index, drop_columns, promote_headers | ok | ok | ok | ok | ok | ok | ok |
+| 14 | Structure | Observation sorting | D | sort_rows | ok | ok | ok | ok | ok | ok | ok |
+| 15 | Integration | Dataset concatenation | D | concat | ok | ok | ok | ok | ok | ok | ok |
+| 16 | Integration | Dataset joins | D | join | ok | ok | ok | ok | ok | ok | ok |
+| 17 | Integration | Cartesian product | D | join | ok | ok | ok | ok | ok | ok | ok |
+| 18 | Aggregation | Observation grouping | D | aggregate | ok | ok | ok | ok | ok | ok | ok |
+| 19 | Aggregation | Aggregate statistics | D | aggregate | ok | ok | ok | ok | ok | ok | ok |
+| 20 | Aggregation | Frequencies and cardinality | D (preset) | value_counts, aggregate | ok | ok | ok | ok | ok | ok | ok |
+| 21 | Aggregation | Within-group transformations | D | window | ok | ok | ok | ok | ok | ok | ok |
+| 22 | Time series | Lags and leads | D (preset) | lag, lead, window | ok | ok | ok | ok | ok | ok | ok |
+| 23 | Time series | Time differences | D (preset) | date_diff | ok | ok | ok | ok | ok | ok | ok |
+| 24 | Time series | Time windows | D (preset) | time_window_flag, filter_rows | ok | ok | ok | ok | ok | ok | ok |
+| 25 | Time series | Cumulative indicators | D (preset) | cumulative_flag, window | ok | ok | ok | ok | ok | ok | ok |
+| 26 | Transformation | Derived variables | D | derive | ok | ok | ok | ok | ok | ok | ok |
+| 27 | Transformation | Variable recoding | D | replace_values | ok | ok | ok | ok | ok | ok | ok |
+| 28 | Transformation | Conditional classification | D (preset) | case_when, bin_values | ok | ok | ok | ok | ok | ok | ok |
+| 29 | Transformation | Indicator variables | D | one_hot, flag | ok | ok | ok | ok | ok | ok | ok |
+| 30 | Transformation | Applying mathematical functions | D (preset) | math_transform, derive | ok | ok | ok | ok | ok | ok | ok |
+| 31 | Transformation | Calculating ratios, rates and proportions | D (preset) | ratio | ok | ok | ok | ok | ok | ok | ok |
+| 32 | Transformation | Weighted averages | D (preset) | weighted_average | ok | ok | ok | ok | ok | ok | ok |
+| 33 | Transformation | Cash flow discounting | D (preset) | discount_cashflow | ok | ok | ok | ok | ok | ok | ok |
+| 34 | Transformation | Adjustment factors | D (preset) | apply_factor | ok | ok | ok | ok | ok | ok | ok |
+| 35 | Transformation | Cumulative magnitudes | D (preset) | cumulative_sum, aggregate | ok | ok | ok | ok | ok | ok | ok |
+| 36 | Transformation | Applying limits and constraints | D (preset) | clip_values | ok | ok | ok | ok | ok | ok | ok |
+| 37 | Validation | Result comparison | D | validate | ok | ok | ok | ok | ok | ok | ok |
+| 38 | Validation | Record reconciliation | D | reconcile | ok | ok | ok | ok | ok | ok | ok |
+| 39 | Validation | Discrepancy measurement | D | reconcile, validate | ok | ok | ok | ok | ok | ok | ok |
+| 40 | Validation | Uniqueness check | D | validate | ok | ok | ok | ok | ok | ok | ok |
+| 41 | Validation | Referential integrity check | D | validate | ok | ok | ok | ok | ok | ok | ok |
+| 42 | Validation | Domain and format validation | D | validate | ok | ok | ok | ok | ok | ok | ok |
+| 43 | Validation | Temporal consistency validation | D | validate | ok | ok | ok | ok | ok | ok | ok |
+| 44 | Validation | Completeness assessment | D | validate | ok | ok | ok | ok | ok | ok | ok |
 
 <!-- matrix:end -->
 

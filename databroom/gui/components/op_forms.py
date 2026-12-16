@@ -29,6 +29,7 @@ def catalog_specs(category: Optional[str] = None) -> List[registry.OperationSpec
 
 
 def categories() -> Dict[str, str]:
+    """{category: English label} of the categories with catalog operations (labels go through i18n)."""
     present = {s.category for s in catalog_specs()}
     return {key: label for key, label in registry.CATEGORIES.items() if key in present}
 
@@ -166,11 +167,13 @@ def _prepare_state(st, spec, param, columns, datasets, key, values):
 
 
 def _widget(st, spec, param, columns, datasets, key, values=None):
-    label = param.name + ("" if param.required else " (opcional)")
-    help_text = guides.param_help(param) or None
+    from databroom.gui.utils.i18n import lang, t
+
+    label = param.name + ("" if param.required else f" ({t('optional')})")
+    help_text = guides.param_help(param, lang()) or None
     kind = param.kind
     if kind == "dataset" and not datasets:
-        st.caption(f"'{param.name}': registra primero un dataset en el panel de datasets")
+        st.caption(t("'{param}': register a dataset in the datasets panel first", param=param.name))
         return None
     _prepare_state(st, spec, param, columns, datasets, key, values)
     options = _options(param, columns, datasets)
@@ -195,7 +198,7 @@ def _widget(st, spec, param, columns, datasets, key, values=None):
 
 
 def open_guide(category: str, name: str):
-    """Select the operation in the "Aprende" tab (callback: runs before the next rerun)."""
+    """Select the operation in the "Learn" tab (callback: runs before the next rerun)."""
     import streamlit as st
 
     st.session_state["guide_category"] = category
@@ -207,24 +210,27 @@ def render_catalog_operations():
     """Sidebar section with every catalog operation, grouped by category."""
     import streamlit as st
 
+    from databroom import i18n
     from databroom.core.engine import columns as frame_columns
+    from databroom.gui.utils.i18n import lang, t
     from databroom.gui.utils.session import sync_history
 
     broom = st.session_state.broom
-    with st.expander("📚 **Catálogo de operaciones**", expanded=False):
-        st.caption("Operaciones base y configuraciones predefinidas (presets). Las mismas que la API, el CLI "
-                   "y los pipelines guardados.")
-        cats = categories()
-        category = st.selectbox("Categoría", list(cats), format_func=lambda c: cats[c], key="catalog_category")
+    with st.expander("📚 **" + t("Operation catalog") + "**", expanded=False):
+        st.caption(t("Base operations and predefined configurations (presets). The same ones as the API, the "
+                     "CLI and saved pipelines."))
+        # Labels are computed now: format_func may be called outside the script run
+        labels = {c: i18n.category_label(c, lang()) for c in categories()}
+        category = st.selectbox(t("Category"), list(labels), format_func=labels.get, key="catalog_category")
         specs = catalog_specs(category)
         names = [s.name for s in specs]
-        name = st.selectbox("Operación", names, key=f"catalog_op_{category}",
+        name = st.selectbox(t("Operation"), names, key=f"catalog_op_{category}",
                             format_func=lambda n: n + ("  · preset" if registry.get(n).is_preset else ""))
         spec = registry.get(name)
-        guide = guides.get_guide(name)
+        guide = guides.get_guide(name, lang())
         if guide:
             st.markdown(f"**{guide.title}.** {guide.what}")
-            st.button("🎓 Ver ejemplo interactivo", key=f"catalog_guide_{name}", on_click=open_guide,
+            st.button("🎓 " + t("See interactive example"), key=f"catalog_guide_{name}", on_click=open_guide,
                       args=(spec.category, name), use_container_width=True)
         else:
             st.caption(spec.summary)
@@ -233,7 +239,7 @@ def render_catalog_operations():
         raw = {}
         for param in spec.params:
             raw[param.name] = _widget(st, spec, param, columns, datasets, key=f"catalog_{name}_{param.name}")
-        if st.button("Aplicar", key=f"catalog_apply_{name}", type="primary", use_container_width=True):
+        if st.button(t("Apply"), key=f"catalog_apply_{name}", type="primary", use_container_width=True):
             try:
                 params = build_params(spec, raw)
                 broom.apply(name, **params)

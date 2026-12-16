@@ -32,7 +32,7 @@ class OperationApplier:
         if self.verbose:
             console.print(f"Operations to apply: {', '.join(selected_operations)}")
         
-        # Aplicar operaciones con progress bar
+        # Apply the operations with a progress bar
         with Progress(
             SpinnerColumn(),
             TextColumn("[progress.description]{task.description}"),
@@ -51,7 +51,7 @@ class OperationApplier:
                     total=1
                 )
                 
-                # Aplicar operación
+                # Apply the operation
                 success = self._apply_single_operation(op_name, operation_params)
                 
                 if success:
@@ -71,10 +71,10 @@ class OperationApplier:
             op_config = CLEANING_OPERATIONS[op_name]
             method = getattr(self.broom, op_config['method'])
             
-            # Construir argumentos para la llamada
+            # Build the call arguments
             method_kwargs = self._build_method_kwargs(op_name, operation_params)
             
-            # Llamar método
+            # Call the method
             if method_kwargs:
                 method(**method_kwargs)
             else:

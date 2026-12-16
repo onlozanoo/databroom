@@ -3,20 +3,23 @@ Interactive guides: a plain-language explanation and runnable scenarios for ever
 
 Each guide explains what an operation does and when to use it. Its scenarios
 run the operation on small demo tables where the effect is easy to see. The
-GUI's "Aprende" tab uses them as a playground: the user switches scenarios,
+GUI's "Learn" tab uses them as a playground: the user switches scenarios,
 edits the parameters and sees the result and the equivalent code at once.
 Everything here is plain data and pure functions (no Streamlit), so the CLI and
-the tests use it too.
+the tests use it too. Texts are written in English; functions that return text
+take a ``lang`` argument and translate through :mod:`databroom.i18n`.
 """
 
 import json
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
+from databroom import i18n
 from databroom.core import registry
 from databroom.core.catalog import demo_data, demo_datasets
 
@@ -62,17 +65,17 @@ def _raw_header() -> pd.DataFrame:
 
 def _report() -> pd.DataFrame:
     """A report with a title row at the top and a total row at the bottom."""
-    return pd.DataFrame({"segment": ["Cartera a enero", "retail", "sme", "corp", "Total"],
+    return pd.DataFrame({"segment": ["Portfolio as of January", "retail", "sme", "corp", "Total"],
                          "balance": [None, 1800.0, 3700.0, 3400.0, 8900.0]})
 
 
 DATA = {
-    "prestamos": ("Préstamos", demo_data),
-    "panel": ("Panel mensual por cuenta", _panel),
-    "fechas": ("Fechas de préstamos", _dates),
-    "texto": ("Texto y nombres desordenados", _messy),
-    "cabecera": ("Tabla con la cabecera en la primera fila", _raw_header),
-    "reporte": ("Reporte con filas de título y total", _report),
+    "loans": ("Loans", demo_data),
+    "panel": ("Monthly panel by account", _panel),
+    "dates": ("Loan dates", _dates),
+    "text": ("Messy text and names", _messy),
+    "header": ("Table with the header in the first row", _raw_header),
+    "report": ("Report with title and total rows", _report),
 }
 
 
@@ -87,10 +90,14 @@ def extra_datasets() -> Dict[str, pd.DataFrame]:
 
 
 EXTRA_DESCRIPTIONS = {
-    "clients": "maestro de clientes (llave client_id en mayúsculas, sin espacios)",
-    "loans_q2": "préstamos nuevos del segundo trimestre (mismas columnas salvo rate, pd, ...)",
-    "system_b": "los mismos préstamos según otro sistema (un saldo distinto, uno faltante y uno extra)",
+    "clients": "client master table (client_id key in upper case, no spaces)",
+    "loans_q2": "new loans from the second quarter (same columns except rate, pd, ...)",
+    "system_b": "the same loans according to another system (one different balance, one missing and one extra)",
 }
+
+
+def extra_description(alias: str, lang: str = i18n.DEFAULT) -> str:
+    return i18n.t(EXTRA_DESCRIPTIONS.get(alias, ""), lang) if alias in EXTRA_DESCRIPTIONS else ""
 
 # ---------------------------------------------------------------------------
 # Guides
@@ -125,497 +132,508 @@ class Guide:
     def frame(self) -> pd.DataFrame:
         return demo_frame(self.data, self.columns)
 
-    def data_label(self) -> str:
-        return DATA[self.data][0]
+    def data_label(self, lang: str = i18n.DEFAULT) -> str:
+        return i18n.t(DATA[self.data][0], lang)
+
+    def translated(self, lang: str) -> "Guide":
+        """A copy with the texts in ``lang`` (parameters and data are language independent)."""
+        if i18n.normalize(lang) == i18n.DEFAULT:
+            return self
+        t = partial(i18n.t, lang=lang)
+        scenarios = [replace(s, label=t(s.label), note=t(s.note) if s.note else "") for s in self.scenarios]
+        return replace(self, title=t(self.title), what=t(self.what), when=t(self.when), scenarios=scenarios,
+                       tips=[t(tip) for tip in self.tips])
 
 
 S = Scenario
 LOANS_BASIC = ["loan_id", "client_id", "segment", "balance", "pd", "days_past_due", "status"]
-KEYS_TIP = ("' c01' y 'C01' son llaves distintas para el ordenador. Homologa antes con normalize_keys "
-            "(o transform_text) para que coincidan.")
-ORDER_TIP = ("Las filas del ejemplo no están ordenadas por mes: order_by define el orden dentro de cada "
-             "grupo sin mover las filas de sitio.")
-EXPR_TIP = ("Expresiones: + - * / ** %, comparaciones (> >= == !=), and / or / not, 'x in [...]', "
+KEYS_TIP = ("' c01' and 'C01' are different keys to a computer. Harmonize them first with normalize_keys "
+            "(or transform_text) so they match.")
+ORDER_TIP = ("The example rows are not sorted by month: order_by sets the order within each group without "
+             "moving the rows.")
+EXPR_TIP = ("Expressions: + - * / ** %, comparisons (> >= == !=), and / or / not, 'x in [...]', "
             "between(x, a, b), is_null(x), round, log, sqrt, abs, least, greatest, coalesce, if_else, "
-            "year, month, add_months, days_between... Las columnas con espacios van entre `comillas "
-            "invertidas`. Nunca se ejecuta código arbitrario.")
-OUTPUT_TIP = ("Con 'output' los datos no cambian: el resultado se guarda como un dataset con ese nombre y "
-              "puedes usarlo después (cruzarlo, exportarlo) o verlo en la pestaña de validación.")
+            "year, month, add_months, days_between... Columns with spaces go in `backticks`. Arbitrary code "
+            "is never executed.")
+OUTPUT_TIP = ("With 'output' the data does not change: the result is stored as a dataset with that name, which "
+              "you can use later (join it, export it) or view in the validation tab.")
 
 GUIDES_LIST: List[Guide] = [
     # ------------------------------------------------------------------ selection
-    Guide("select_columns", "Seleccionar variables",
-          "Conserva o elimina columnas elegidas por nombre, por tipo de dato (numéricas, texto, fechas...) "
-          "o por un patrón en su nombre.",
-          "Para quedarte solo con las variables que necesita un cálculo o un modelo, o para quitar de una "
-          "vez todas las columnas de cierto tipo.",
-          "prestamos", [
-              S("Solo numéricas", {"dtypes": ["numeric"]},
-                "Conserva todas las columnas numéricas, sin tener que escribir sus nombres."),
-              S("Nombres + tipo", {"columns": ["loan_id", "segment"], "dtypes": ["datetime"]},
-                "Las columnas nombradas van primero y en ese orden; después las del tipo pedido."),
-              S("Eliminar por patrón", {"pattern": "date$", "mode": "drop"},
-                "mode='drop' elimina la selección: aquí, toda columna cuyo nombre termina en 'date'."),
+    Guide("select_columns", "Select variables",
+          "Keeps or removes columns chosen by name, by data type (numeric, text, dates...) or by a pattern "
+          "in their name.",
+          "To keep only the variables a calculation or a model needs, or to drop every column of a given "
+          "type at once.",
+          "loans", [
+              S("Numeric only", {"dtypes": ["numeric"]},
+                "Keeps every numeric column without typing their names."),
+              S("Names + type", {"columns": ["loan_id", "segment"], "dtypes": ["datetime"]},
+                "The named columns come first, in that order; then the columns of the requested type."),
+              S("Drop by pattern", {"pattern": "date$", "mode": "drop"},
+                "mode='drop' removes the selection: here, every column whose name ends in 'date'."),
           ], ["loan_id", "client_id", "segment", "obs_date", "default_date", "balance", "pd"],
-          tips=["Tipos disponibles: numeric, integer, float, text, boolean, datetime, category.",
-                "El patrón es una expresión regular: '^tmp_' = empieza por tmp_, 'date$' = termina en date."]),
-    Guide("keep_columns", "Conservar columnas",
-          "Deja solo las columnas indicadas, en el orden indicado.",
-          "Cuando sabes exactamente qué columnas quieres. Para elegir por tipo o patrón usa select_columns.",
-          "prestamos", [S("Tres columnas", {"columns": ["loan_id", "balance", "segment"]},
-                          "El resultado sigue el orden de la lista, no el original.")], LOANS_BASIC),
-    Guide("drop_columns", "Eliminar columnas",
-          "Quita las columnas indicadas y conserva el resto.",
-          "Para descartar variables auxiliares, identificadores sensibles o columnas que no se usarán.",
-          "prestamos", [S("Quitar dos columnas", {"columns": ["pd", "status"]})], LOANS_BASIC),
-    Guide("filter_rows", "Filtrar observaciones",
-          "Conserva (o elimina) las filas que cumplen una condición escrita como expresión.",
-          "Para delimitar la población de análisis: un segmento, un rango de saldo, los morosos, etc.",
-          "prestamos", [
-              S("Saldo mayor a 1000", {"where": "balance > 1000"},
-                "La fila con saldo faltante no cumple la condición: los faltantes nunca la cumplen."),
-              S("Lista y rango", {"where": "segment in ['retail', 'sme'] and between(balance, 500, 3000)"},
-                "Combina condiciones con and / or. between incluye ambos extremos."),
-              S("Eliminar morosos", {"where": "days_past_due >= 90", "keep": False},
-                "keep=False elimina las filas que cumplen la condición en vez de conservarlas."),
-              S("Filas con faltantes", {"where": "is_null(segment) or is_null(balance)"},
-                "is_null / not_null permiten seleccionar faltantes explícitamente."),
+          tips=["Available types: numeric, integer, float, text, boolean, datetime, category.",
+                "The pattern is a regular expression: '^tmp_' = starts with tmp_, 'date$' = ends with date."]),
+    Guide("keep_columns", "Keep columns",
+          "Keeps only the given columns, in the given order.",
+          "When you know exactly which columns you want. To choose by type or pattern use select_columns.",
+          "loans", [S("Three columns", {"columns": ["loan_id", "balance", "segment"]},
+                      "The result follows the order of the list, not the original one.")], LOANS_BASIC),
+    Guide("drop_columns", "Drop columns",
+          "Removes the given columns and keeps the rest.",
+          "To discard helper variables, sensitive identifiers or columns that will not be used.",
+          "loans", [S("Drop two columns", {"columns": ["pd", "status"]})], LOANS_BASIC),
+    Guide("filter_rows", "Filter observations",
+          "Keeps (or drops) the rows that satisfy a condition written as an expression.",
+          "To define the population under analysis: a segment, a balance range, the defaulters, etc.",
+          "loans", [
+              S("Balance above 1000", {"where": "balance > 1000"},
+                "The row with a missing balance does not satisfy the condition: missing values never do."),
+              S("List and range", {"where": "segment in ['retail', 'sme'] and between(balance, 500, 3000)"},
+                "Combine conditions with and / or. between includes both endpoints."),
+              S("Drop defaulters", {"where": "days_past_due >= 90", "keep": False},
+                "keep=False drops the rows that satisfy the condition instead of keeping them."),
+              S("Rows with missing values", {"where": "is_null(segment) or is_null(balance)"},
+                "is_null / not_null select missing values explicitly."),
           ], LOANS_BASIC, tips=[EXPR_TIP]),
     # ------------------------------------------------------------------ cleaning
-    Guide("handle_missing", "Tratar valores faltantes",
-          "Identifica, imputa o excluye valores faltantes (vacíos, None o NaN) con la estrategia elegida.",
-          "Antes de calcular o modelar: decidir si un faltante se elimina, se rellena con un valor fijo, "
-          "con un estadístico (media, mediana, moda) o con el valor anterior / siguiente.",
-          "prestamos", [
-              S("Mediana por segmento + indicador",
+    Guide("handle_missing", "Handle missing values",
+          "Identifies, imputes or excludes missing values (empty, None or NaN) with the chosen strategy.",
+          "Before calculating or modelling: decide whether a missing value is dropped, filled with a fixed "
+          "value, with a statistic (mean, median, mode) or with the previous / next value.",
+          "loans", [
+              S("Median by segment + indicator",
                 {"strategy": "median", "columns": ["balance"], "group_by": ["segment"], "add_indicator": True},
-                "El saldo faltante (préstamo 3, retail) toma la mediana del retail. balance_missing marca "
-                "qué valores fueron imputados."),
-              S("Rellenar con un valor", {"strategy": "value", "columns": ["segment"], "value": "sin_segmento"}),
-              S("Eliminar filas con faltantes", {"strategy": "drop_any", "columns": ["balance", "segment"]},
-                "drop_any elimina la fila si falta cualquiera de las columnas; drop_all solo si faltan todas."),
-              S("Arrastrar el valor anterior", {"strategy": "ffill", "columns": ["balance"],
-                                                "order_by": ["loan_id"]},
-                "ffill copia el último valor conocido; bfill, el siguiente."),
+                "The missing balance (loan 3, retail) takes the retail median. balance_missing marks which "
+                "values were imputed."),
+              S("Fill with a value", {"strategy": "value", "columns": ["segment"], "value": "no_segment"}),
+              S("Drop rows with missing values", {"strategy": "drop_any", "columns": ["balance", "segment"]},
+                "drop_any drops the row if any of the columns is missing; drop_all only if all of them are."),
+              S("Carry the previous value forward", {"strategy": "ffill", "columns": ["balance"],
+                                                     "order_by": ["loan_id"]},
+                "ffill copies the last known value; bfill, the next one."),
           ], LOANS_BASIC,
-          tips=["Sin 'columns' se tratan todas las columnas.",
-                "add_indicator conserva la información de qué se imputó, útil para auditar o para el modelo."]),
-    Guide("drop_duplicates", "Eliminar duplicados",
-          "Elimina filas repetidas: idénticas en todas las columnas o en las columnas que definen la llave.",
-          "Para que cada cliente, préstamo o evento aparezca una sola vez antes de cruzar o agregar.",
-          "prestamos", [
-              S("Por cliente, primera aparición", {"subset": ["client_id"]},
-                "'C02' aparece dos veces: se conserva la primera."),
-              S("Conservar la más reciente", {"subset": ["client_id"], "keep": "last", "order_by": ["month"]},
-                "order_by define qué aparición es la última (el mes más alto)."),
-              S("Eliminar todas las repetidas", {"subset": ["client_id"], "keep": "none"},
-                "keep='none' elimina todas las filas de las llaves repetidas."),
+          tips=["Without 'columns' every column is treated.",
+                "add_indicator keeps track of what was imputed, useful for audits or for the model."]),
+    Guide("drop_duplicates", "Remove duplicates",
+          "Removes repeated rows: identical in every column or in the columns that define the key.",
+          "So that each client, loan or event appears only once before joining or aggregating.",
+          "loans", [
+              S("By client, first occurrence", {"subset": ["client_id"]},
+                "'C02' appears twice: the first one is kept."),
+              S("Keep the most recent", {"subset": ["client_id"], "keep": "last", "order_by": ["month"]},
+                "order_by defines which occurrence is the last one (the highest month)."),
+              S("Drop every repeated row", {"subset": ["client_id"], "keep": "none"},
+                "keep='none' drops every row of the repeated keys."),
           ], ["loan_id", "client_id", "month", "balance"], tips=[KEYS_TIP]),
-    Guide("transform_text", "Normalizar texto",
-          "Aplica, en orden, pasos de limpieza de texto: quitar espacios, mayúsculas / minúsculas, quitar "
-          "acentos, colapsar espacios, reemplazar y rellenar con ceros.",
-          "Para homogeneizar códigos, nombres o categorías escritos de formas distintas.",
-          "prestamos", [
-              S("Espacios y mayúsculas", {"columns": ["client_id", "segment"], "steps": ["strip", "upper"]}),
-              S("Reemplazar", {"columns": ["client_id"], "steps": ["strip", "upper",
-                                                                  {"replace": {"pattern": "C", "repl": "CLI-"}}]}),
-              S("Solo dígitos con ceros", {"columns": ["client_id"], "steps": [
+    Guide("transform_text", "Normalize text",
+          "Applies text cleaning steps in order: trim spaces, upper / lower case, remove accents, collapse "
+          "spaces, replace and pad with zeros.",
+          "To make codes, names or categories written in different ways uniform.",
+          "loans", [
+              S("Spaces and upper case", {"columns": ["client_id", "segment"], "steps": ["strip", "upper"]}),
+              S("Replace", {"columns": ["client_id"], "steps": ["strip", "upper",
+                                                              {"replace": {"pattern": "C", "repl": "CLI-"}}]}),
+              S("Digits only, zero-padded", {"columns": ["client_id"], "steps": [
                   {"replace": {"pattern": "[^0-9]", "repl": "", "regex": True}}, {"zfill": 5}]},
-                "Con regex=True el patrón es una expresión regular; zfill rellena con ceros a la izquierda."),
+                "With regex=True the pattern is a regular expression; zfill left-pads with zeros."),
           ], ["loan_id", "client_id", "segment"],
-          tips=["Pasos: strip, lstrip, rstrip, lower, upper, remove_accents, collapse_spaces, "
+          tips=["Steps: strip, lstrip, rstrip, lower, upper, remove_accents, collapse_spaces, "
                 "{'replace': {'pattern', 'repl', 'regex'}}, {'zfill': n}.",
-                "Los faltantes siguen siendo faltantes."]),
-    Guide("replace_values", "Sustituir o recodificar valores",
-          "Cambia valores según un diccionario {valor actual: valor nuevo}, completo o dentro del texto.",
-          "Para corregir códigos erróneos o traducir códigos a etiquetas legibles.",
-          "prestamos", [
-              S("Corregir un código", {"columns": ["status"], "mapping": {"X": "I"}},
-                "Solo cambia 'X'; los demás valores se conservan."),
-              S("Recodificar con valor por defecto",
-                {"columns": ["status"], "mapping": {"A": "Activo", "I": "Inactivo"}, "unmapped": "default",
-                 "default": "Otro"},
-                "Los valores sin correspondencia ('X') toman el valor por defecto."),
-              S("Sin correspondencia → faltante", {"columns": ["status"], "mapping": {"A": "Activo"},
-                                                   "unmapped": "null"}),
-              S("Dentro del texto", {"columns": ["segment"], "mapping": {"retail": "minorista"},
-                                     "match": "substring"}),
+                "Missing values stay missing."]),
+    Guide("replace_values", "Replace or recode values",
+          "Changes values with a {current value: new value} dictionary, whole values or inside the text.",
+          "To fix wrong codes or translate codes into readable labels.",
+          "loans", [
+              S("Fix a code", {"columns": ["status"], "mapping": {"X": "I"}},
+                "Only 'X' changes; the other values are kept."),
+              S("Recode with a default value",
+                {"columns": ["status"], "mapping": {"A": "Active", "I": "Inactive"}, "unmapped": "default",
+                 "default": "Other"},
+                "Values without a match ('X') take the default value."),
+              S("No match → missing", {"columns": ["status"], "mapping": {"A": "Active"}, "unmapped": "null"}),
+              S("Inside the text", {"columns": ["segment"], "mapping": {"retail": "consumer"},
+                                    "match": "substring"}),
           ], ["loan_id", "segment", "status"]),
-    Guide("clean_rows", "Limpiar valores de texto (original)",
-          "Limpieza integral de los valores: quita filas vacías, espacios sobrantes y acentos, y pasa el texto "
-          "a snake_case.",
-          "Una limpieza rápida de todo el texto. Para elegir columnas y pasos usa transform_text.",
-          "texto", [S("Todo activado", {}), S("Sin snake_case", {"snakecase": False}),
-                    S("Conservar acentos", {"remove_accents": False})]),
-    Guide("clean_all", "Limpieza completa (original)",
-          "Aplica clean_columns y clean_rows con sus valores por defecto: nombres de columna y valores.",
-          "Para una primera limpieza de una tabla desordenada con un solo clic.",
-          "texto", [S("Un clic", {})]),
-    Guide("normalize_values", "Normalizar valores (obsoleta)",
-          "Versión antigua de la limpieza de valores de texto.", "Se mantiene para pipelines antiguos.",
-          "texto", [S("Por defecto", {})], replacement="clean_rows"),
-    Guide("standardize_values", "Estandarizar valores (obsoleta)",
-          "Versión antigua de la limpieza de valores; 'columns' limita la limpieza a esas columnas.",
-          "Se mantiene para pipelines antiguos.", "texto",
-          [S("Todas las columnas", {}), S("Una columna", {"columns": ["Región"]})], replacement="clean_rows"),
-    Guide("remove_empty_rows", "Eliminar filas vacías (original)",
-          "Elimina las filas con demasiados valores faltantes según un umbral.",
-          "Para quitar filas en blanco o casi vacías de archivos exportados.",
-          "texto", [S("Umbral por defecto", {}), S("Más estricto", {"threshold": 0.5})],
-          tips=["Para controlar exactamente qué columnas deben estar completas usa handle_missing con "
-                "strategy='drop_any' o 'drop_all'."]),
-    Guide("remove_empty_cols", "Eliminar columnas vacías (original)",
-          "Elimina las columnas con demasiados valores faltantes según un umbral.",
-          "Para descartar columnas sin información.",
-          "texto", [S("Umbral por defecto", {}), S("Más estricto", {"threshold": 0.5})]),
+    Guide("clean_rows", "Clean text values (original)",
+          "All-round cleaning of the values: removes empty rows, extra spaces and accents, and turns the text "
+          "into snake_case.",
+          "A quick clean-up of all the text. To choose columns and steps use transform_text.",
+          "text", [S("Everything on", {}), S("No snake_case", {"snakecase": False}),
+                   S("Keep accents", {"remove_accents": False})]),
+    Guide("clean_all", "Full clean-up (original)",
+          "Applies clean_columns and clean_rows with their default values: column names and values.",
+          "For a first one-click clean-up of a messy table.",
+          "text", [S("One click", {})]),
+    Guide("normalize_values", "Normalize values (deprecated)",
+          "Old version of the text value clean-up.", "Kept for old pipelines.",
+          "text", [S("Default", {})], replacement="clean_rows"),
+    Guide("standardize_values", "Standardize values (deprecated)",
+          "Old version of the value clean-up; 'columns' limits the clean-up to those columns.",
+          "Kept for old pipelines.", "text",
+          [S("Every column", {}), S("One column", {"columns": ["Región"]})], replacement="clean_rows"),
+    Guide("remove_empty_rows", "Remove empty rows (original)",
+          "Removes the rows with too many missing values, according to a threshold.",
+          "To drop blank or almost empty rows from exported files.",
+          "text", [S("Default threshold", {}), S("Stricter", {"threshold": 0.5})],
+          tips=["To control exactly which columns must be complete use handle_missing with "
+                "strategy='drop_any' or 'drop_all'."]),
+    Guide("remove_empty_cols", "Remove empty columns (original)",
+          "Removes the columns with too many missing values, according to a threshold.",
+          "To discard columns without information.",
+          "text", [S("Default threshold", {}), S("Stricter", {"threshold": 0.5})]),
     # ------------------------------------------------------------------ standardization
-    Guide("cast_types", "Convertir tipos de datos",
-          "Convierte columnas a número entero, decimal, texto, lógico, fecha, fecha-hora o categoría.",
-          "Cuando un número llega como texto, una fecha como texto o una llave numérica debe ser texto.",
-          "prestamos", [
-              S("Texto a número (coerce)", {"types": {"amount_txt": "float"}, "errors": "coerce"},
-                "errors='coerce' convierte lo que no es número ('n/a') en faltante."),
-              S("Texto a número (raise)", {"types": {"amount_txt": "float"}},
-                "Con errors='raise' (por defecto) la operación se detiene si algún valor no se puede "
-                "convertir. Así no se pierden datos sin darte cuenta.", fails=True),
-              S("Número a texto y categoría", {"types": {"loan_id": "str", "status": "category"}}),
+    Guide("cast_types", "Convert data types",
+          "Converts columns to integer, decimal, text, boolean, date, datetime or category.",
+          "When a number arrives as text, a date as text, or a numeric key must be text.",
+          "loans", [
+              S("Text to number (coerce)", {"types": {"amount_txt": "float"}, "errors": "coerce"},
+                "errors='coerce' turns anything that is not a number ('n/a') into a missing value."),
+              S("Text to number (raise)", {"types": {"amount_txt": "float"}},
+                "With errors='raise' (the default) the operation stops if any value cannot be converted. "
+                "That way no data is lost without you noticing.", fails=True),
+              S("Number to text and category", {"types": {"loan_id": "str", "status": "category"}}),
           ], ["loan_id", "amount_txt", "status", "balance"],
-          tips=["Tipos: int, float, str, bool, date, datetime, category.",
-                "'formats' indica el formato de fechas escritas como texto, p. ej. {'fecha': '%d/%m/%Y'}."]),
-    Guide("date_transform", "Transformar fechas y periodos",
-          "Obtiene partes de una fecha (año, mes, trimestre), la formatea como texto, la lleva a fin o "
-          "inicio de mes, le suma periodos o calcula la diferencia con otra fecha.",
-          "Para construir periodos (AAAA-MM), cortes de fin de mes o plazos.",
-          "fechas", [
-              S("Fin de mes", {"column": "open_date", "operation": "month_end", "alias": "period_end"}),
-              S("Año", {"column": "open_date", "operation": "part", "part": "year", "alias": "open_year"}),
-              S("Periodo AAAA-MM", {"column": "open_date", "operation": "format", "fmt": "%Y-%m",
-                                    "alias": "period"}),
-              S("Sumar 3 meses", {"column": "open_date", "operation": "add", "n": 3, "unit": "months",
-                                  "alias": "plus_3m"},
-                "Sumar meses respeta el calendario: 31/01/2024 + 3 meses = 30/04/2024."),
-              S("Diferencia en días", {"column": "open_date", "operation": "diff", "other": "obs_date",
+          tips=["Types: int, float, str, bool, date, datetime, category.",
+                "'formats' gives the format of dates written as text, e.g. {'date': '%d/%m/%Y'}."]),
+    Guide("date_transform", "Transform dates and periods",
+          "Extracts parts of a date (year, month, quarter), formats it as text, moves it to the end or start "
+          "of the month, adds periods or computes the difference with another date.",
+          "To build periods (YYYY-MM), month-end cut-offs or terms.",
+          "dates", [
+              S("Month end", {"column": "open_date", "operation": "month_end", "alias": "period_end"}),
+              S("Year", {"column": "open_date", "operation": "part", "part": "year", "alias": "open_year"}),
+              S("Period YYYY-MM", {"column": "open_date", "operation": "format", "fmt": "%Y-%m",
+                                   "alias": "period"}),
+              S("Add 3 months", {"column": "open_date", "operation": "add", "n": 3, "unit": "months",
+                                 "alias": "plus_3m"},
+                "Adding months follows the calendar: 2024-01-31 + 3 months = 2024-04-30."),
+              S("Difference in days", {"column": "open_date", "operation": "diff", "other": "obs_date",
                                        "unit": "days", "alias": "age_days"}),
-          ], tips=["Sin 'alias' el resultado reemplaza la columna original."]),
-    Guide("normalize_keys", "Homologar identificadores",
-          "Deja las llaves en un formato único: texto, sin espacios, mismo uso de mayúsculas, sin acentos y, "
-          "si se pide, sin caracteres no deseados y con ceros a la izquierda.",
-          "Antes de cruzar o deduplicar tablas cuyas llaves se escriben distinto en cada fuente.",
-          "prestamos", [
-              S("Por defecto", {"columns": ["client_id"]}, "' c01' y 'C01' pasan a ser la misma llave 'C01'."),
-              S("Solo dígitos, 4 posiciones", {"columns": ["client_id"], "remove": "[^0-9]", "zfill": 4}),
-              S("Llave numérica a texto", {"columns": ["loan_id"], "to_text": True, "zfill": 3}),
+          ], tips=["Without 'alias' the result replaces the original column."]),
+    Guide("normalize_keys", "Harmonize identifiers",
+          "Puts keys into a single format: text, no spaces, the same case, no accents and, if asked, without "
+          "unwanted characters and left-padded with zeros.",
+          "Before joining or deduplicating tables whose keys are written differently in each source.",
+          "loans", [
+              S("Default", {"columns": ["client_id"]}, "' c01' and 'C01' become the same key 'C01'."),
+              S("Digits only, 4 positions", {"columns": ["client_id"], "remove": "[^0-9]", "zfill": 4}),
+              S("Numeric key to text", {"columns": ["loan_id"], "to_text": True, "zfill": 3}),
           ], ["loan_id", "client_id", "segment"], tips=[KEYS_TIP]),
     # ------------------------------------------------------------------ structure
-    Guide("rename_columns", "Renombrar variables",
-          "Cambia el nombre de varias columnas a la vez con un diccionario {actual: nuevo}.",
-          "Para estandarizar la nomenclatura entre fuentes o adoptar los nombres de un modelo.",
-          "prestamos", [S("Dos columnas", {"mapping": {"pd": "prob_default", "days_past_due": "dpd"}})],
-          LOANS_BASIC, tips=["Los nombres resultantes deben ser únicos; si no, la operación se detiene."]),
-    Guide("rename_column", "Renombrar una columna (original)",
-          "Cambia el nombre de una columna.", "Para un cambio puntual; para varios usa rename_columns.",
-          "prestamos", [S("pd → prob_default", {"old": "pd", "new": "prob_default"})], LOANS_BASIC),
-    Guide("reorder_columns", "Reordenar columnas (original)",
-          "Pone primero las columnas indicadas; el resto queda detrás en su orden original.",
-          "Para dejar las llaves y variables principales al inicio.",
-          "prestamos", [S("Segmento y saldo primero", {"columns": ["segment", "balance"]})], LOANS_BASIC),
-    Guide("sort_rows", "Ordenar observaciones",
-          "Ordena las filas por una o varias columnas, ascendente o descendente.",
-          "Para revisar extremos, preparar series temporales o presentar resultados.",
-          "prestamos", [
-              S("Por saldo", {"by": ["balance"]}, "Los faltantes quedan al final."),
-              S("Segmento y saldo descendente", {"by": ["segment", "balance"], "descending": [False, True]},
-                "Una dirección por columna: segmento A-Z y, dentro de cada uno, saldo de mayor a menor."),
-              S("Faltantes primero", {"by": ["balance"], "nulls_last": False}),
-          ], LOANS_BASIC, tips=["El orden es estable: los empates conservan su orden previo."]),
-    Guide("add_row_index", "Añadir número de fila",
-          "Agrega como primera columna un número de fila consecutivo (equivale a reset_index).",
-          "Para conservar el orden original o crear un identificador técnico.",
-          "prestamos", [S("Desde 0", {"name": "row_id"}), S("Desde 1", {"name": "row_id", "offset": 1})],
+    Guide("rename_columns", "Rename variables",
+          "Renames several columns at once with a {current: new} dictionary.",
+          "To standardize naming across sources or adopt the names a model expects.",
+          "loans", [S("Two columns", {"mapping": {"pd": "prob_default", "days_past_due": "dpd"}})],
+          LOANS_BASIC, tips=["The resulting names must be unique; otherwise the operation stops."]),
+    Guide("rename_column", "Rename one column (original)",
+          "Renames one column.", "For a one-off change; for several use rename_columns.",
+          "loans", [S("pd → prob_default", {"old": "pd", "new": "prob_default"})], LOANS_BASIC),
+    Guide("reorder_columns", "Reorder columns (original)",
+          "Puts the given columns first; the rest follow in their original order.",
+          "To bring the keys and main variables to the front.",
+          "loans", [S("Segment and balance first", {"columns": ["segment", "balance"]})], LOANS_BASIC),
+    Guide("sort_rows", "Sort observations",
+          "Sorts the rows by one or more columns, ascending or descending.",
+          "To review extremes, prepare time series or present results.",
+          "loans", [
+              S("By balance", {"by": ["balance"]}, "Missing values go last."),
+              S("Segment and balance descending", {"by": ["segment", "balance"], "descending": [False, True]},
+                "One direction per column: segment A-Z and, within each one, balance from highest to lowest."),
+              S("Missing values first", {"by": ["balance"], "nulls_last": False}),
+          ], LOANS_BASIC, tips=["The sort is stable: ties keep their previous order."]),
+    Guide("add_row_index", "Add a row number",
+          "Adds a consecutive row number as the first column (like reset_index).",
+          "To keep the original order or create a technical identifier.",
+          "loans", [S("From 0", {"name": "row_id"}), S("From 1", {"name": "row_id", "offset": 1})],
           ["client_id", "segment", "balance"]),
-    Guide("promote_headers", "Usar una fila como cabecera (original)",
-          "Toma una fila como nombres de columna y, por defecto, la elimina de los datos.",
-          "Cuando un archivo trae la cabecera real en una fila de datos (exportaciones de Excel).",
-          "cabecera", [S("Primera fila", {}), S("Conservar la fila", {"drop_promoted_row": False})]),
-    Guide("remove_n_rows", "Eliminar las primeras o últimas filas (original)",
-          "Elimina n filas del principio o del final.",
-          "Para quitar títulos, notas o totales que vienen dentro del archivo.",
-          "reporte", [S("Quitar el título", {"n": 1}), S("Quitar el total", {"n": 1, "last": True})]),
-    Guide("clean_columns", "Limpiar nombres de columnas (original)",
-          "Normaliza los nombres de columna (snake_case, sin acentos ni espacios) y elimina columnas vacías.",
-          "Al empezar con un archivo cuyos encabezados tienen espacios, acentos o mayúsculas.",
-          "texto", [S("Todo activado", {}), S("Conservar columnas vacías", {"remove_empty": False})]),
-    Guide("normalize_column_names", "Normalizar nombres de columnas (obsoleta)",
-          "Versión antigua de la limpieza de nombres de columna.", "Se mantiene para pipelines antiguos.",
-          "texto", [S("Por defecto", {})], replacement="clean_columns"),
-    Guide("standardize_column_names", "Estandarizar nombres de columnas (obsoleta)",
-          "Versión antigua de la limpieza de nombres de columna.", "Se mantiene para pipelines antiguos.",
-          "texto", [S("Por defecto", {})], replacement="clean_columns"),
+    Guide("promote_headers", "Use a row as the header (original)",
+          "Takes a row as the column names and, by default, removes it from the data.",
+          "When a file has its real header in a data row (Excel exports).",
+          "header", [S("First row", {}), S("Keep the row", {"drop_promoted_row": False})]),
+    Guide("remove_n_rows", "Remove the first or last rows (original)",
+          "Removes n rows from the start or the end.",
+          "To remove titles, notes or totals that come inside the file.",
+          "report", [S("Remove the title", {"n": 1}), S("Remove the total", {"n": 1, "last": True})]),
+    Guide("clean_columns", "Clean column names (original)",
+          "Normalizes the column names (snake_case, no accents or spaces) and removes empty columns.",
+          "When starting with a file whose headers have spaces, accents or capital letters.",
+          "text", [S("Everything on", {}), S("Keep empty columns", {"remove_empty": False})]),
+    Guide("normalize_column_names", "Normalize column names (deprecated)",
+          "Old version of the column name clean-up.", "Kept for old pipelines.",
+          "text", [S("Default", {})], replacement="clean_columns"),
+    Guide("standardize_column_names", "Standardize column names (deprecated)",
+          "Old version of the column name clean-up.", "Kept for old pipelines.",
+          "text", [S("Default", {})], replacement="clean_columns"),
     # ------------------------------------------------------------------ integration
-    Guide("concat", "Concatenar conjuntos de datos",
-          "Apila otros datasets debajo (vertical) o al lado (horizontal) del actual.",
-          "Para consolidar periodos, carteras o fuentes con la misma estructura.",
-          "prestamos", [
-              S("Apilar con columna de origen", {"others": ["loans_q2"], "align": "union",
-                                                 "source_column": "source"},
-                "loans_q2 no tiene 'pd': con align='union' queda como faltante. 'source' indica de dónde "
-                "viene cada fila."),
-              S("Columnas distintas (strict)", {"others": ["loans_q2"]},
-                "Con align='strict' (por defecto) las columnas deben coincidir; si no, la operación se "
-                "detiene en vez de inventar valores.", fails=True),
+    Guide("concat", "Concatenate datasets",
+          "Stacks other datasets below (vertical) or beside (horizontal) the current one.",
+          "To consolidate periods, portfolios or sources with the same structure.",
+          "loans", [
+              S("Stack with a source column", {"others": ["loans_q2"], "align": "union",
+                                               "source_column": "source"},
+                "loans_q2 has no 'pd': with align='union' it becomes missing. 'source' tells where each row "
+                "comes from."),
+              S("Different columns (strict)", {"others": ["loans_q2"]},
+                "With align='strict' (the default) the columns must match; otherwise the operation stops "
+                "instead of making up values.", fails=True),
           ], ["loan_id", "segment", "balance", "month", "pd"], datasets=["loans_q2"]),
-    Guide("join", "Cruzar conjuntos de datos",
-          "Une el dataset actual con otro por llaves: left, inner, right, outer, semi, anti o cruce cartesiano.",
-          "Para traer información de otra fuente (p. ej. el maestro de clientes) o detectar registros sin pareja.",
-          "prestamos", [
-              S("Left: traer datos del cliente", {"other": "clients", "on": ["client_id"], "how": "left",
-                                                  "indicator": "match"},
-                "Se conservan todos los préstamos. Las llaves mal escritas (' c01', 'c03 ') no encuentran "
-                "cliente: 'match' lo muestra."),
-              S("Inner: solo con pareja", {"other": "clients", "on": ["client_id"], "how": "inner"}),
-              S("Anti: préstamos sin cliente", {"other": "clients", "on": ["client_id"], "how": "anti"},
-                "anti devuelve las filas sin correspondencia: ideal para encontrar huérfanos."),
-              S("Validar cardinalidad", {"other": "clients", "on": ["client_id"], "validate": "1:1"},
-                "'C02' está en dos préstamos, así que la relación no es 1:1 y la operación se detiene. "
-                "Usa 'm:1' (muchos préstamos por cliente).", fails=True),
-              S("Producto cartesiano", {"other": "clients", "how": "cross", "max_rows": 1000},
-                "Todas las combinaciones (8 × 4 = 32 filas). max_rows protege de cruces explosivos."),
+    Guide("join", "Join datasets",
+          "Joins the current dataset with another one by keys: left, inner, right, outer, semi, anti or "
+          "Cartesian product.",
+          "To bring in information from another source (e.g. the client master) or find records without a "
+          "match.",
+          "loans", [
+              S("Left: bring in client data", {"other": "clients", "on": ["client_id"], "how": "left",
+                                               "indicator": "match"},
+                "Every loan is kept. Badly written keys (' c01', 'c03 ') find no client: 'match' shows it."),
+              S("Inner: matches only", {"other": "clients", "on": ["client_id"], "how": "inner"}),
+              S("Anti: loans without a client", {"other": "clients", "on": ["client_id"], "how": "anti"},
+                "anti returns the rows without a match: ideal for finding orphans."),
+              S("Validate cardinality", {"other": "clients", "on": ["client_id"], "validate": "1:1"},
+                "'C02' has two loans, so the relationship is not 1:1 and the operation stops. "
+                "Use 'm:1' (many loans per client).", fails=True),
+              S("Cartesian product", {"other": "clients", "how": "cross", "max_rows": 1000},
+                "Every combination (8 × 4 = 32 rows). max_rows protects against exploding joins."),
           ], ["loan_id", "client_id", "balance"], datasets=["clients"],
-          tips=[KEYS_TIP, "Las llaves faltantes nunca coinciden entre sí."]),
+          tips=[KEYS_TIP, "Missing keys never match each other."]),
     # ------------------------------------------------------------------ aggregation
-    Guide("aggregate", "Agrupar y resumir",
-          "Agrupa las filas y calcula estadísticas por grupo: una fila por grupo.",
-          "Para obtener totales, promedios, conteos o valores distintos por segmento, periodo, etc.",
-          "prestamos", [
-              S("Conteo por segmento", {"group_by": ["segment"], "aggs": [{"func": "size"}]},
-                "size cuenta filas (incluido el grupo de segmento faltante)."),
-              S("Estadísticas", {"group_by": ["segment"], "aggs": [
+    Guide("aggregate", "Group and summarize",
+          "Groups the rows and computes statistics per group: one row per group.",
+          "To get totals, averages, counts or distinct values by segment, period, etc.",
+          "loans", [
+              S("Count by segment", {"group_by": ["segment"], "aggs": [{"func": "size"}]},
+                "size counts rows (including the group with a missing segment)."),
+              S("Statistics", {"group_by": ["segment"], "aggs": [
                   {"column": "balance", "func": "sum"}, {"column": "pd", "func": "mean"},
                   {"column": "pd", "func": "max", "alias": "pd_max"}]}),
-              S("Promedio ponderado", {"group_by": ["segment"], "aggs": [
+              S("Weighted average", {"group_by": ["segment"], "aggs": [
                   {"column": "pd", "func": "weighted_mean", "weight": "balance", "alias": "pd_weighted"}]}),
-              S("Totales de la tabla", {"aggs": [{"column": "balance", "func": "sum"},
-                                                 {"column": "client_id", "func": "nunique"},
-                                                 {"column": "balance", "func": "pct_null"}]},
-                "Sin group_by se obtiene una sola fila con los totales."),
-              S("Como dataset aparte", {"group_by": ["segment"], "aggs": [{"column": "balance", "func": "sum"}],
-                                        "output": "balance_by_segment"}, OUTPUT_TIP),
+              S("Table totals", {"aggs": [{"column": "balance", "func": "sum"},
+                                          {"column": "client_id", "func": "nunique"},
+                                          {"column": "balance", "func": "pct_null"}]},
+                "Without group_by you get a single row with the totals."),
+              S("As a separate dataset", {"group_by": ["segment"], "aggs": [{"column": "balance", "func": "sum"}],
+                                          "output": "balance_by_segment"}, OUTPUT_TIP),
           ], LOANS_BASIC,
-          tips=["Funciones: count, size, nunique, sum, mean, median, min, max, std, var, first, last, "
+          tips=["Functions: count, size, nunique, sum, mean, median, min, max, std, var, first, last, "
                 "weighted_mean, n_null, pct_null.",
-                "Para conservar todas las filas y añadir el valor del grupo usa window."]),
-    Guide("value_counts", "Frecuencias",
-          "Cuenta cuántas veces aparece cada valor (o combinación de valores) y, si se pide, su porcentaje.",
-          "Para conocer la distribución de una variable categórica o la cardinalidad de una llave.",
-          "prestamos", [
-              S("Por segmento", {"columns": ["segment"]}),
-              S("Con porcentaje", {"columns": ["segment"], "normalize": True}),
-              S("Combinaciones", {"columns": ["segment", "status"]}),
+                "To keep every row and add the group's value use window."]),
+    Guide("value_counts", "Frequencies",
+          "Counts how many times each value (or combination of values) appears and, if asked, its percentage.",
+          "To see the distribution of a categorical variable or the cardinality of a key.",
+          "loans", [
+              S("By segment", {"columns": ["segment"]}),
+              S("With percentage", {"columns": ["segment"], "normalize": True}),
+              S("Combinations", {"columns": ["segment", "status"]}),
           ], LOANS_BASIC),
     # ------------------------------------------------------------------ time series
-    Guide("window", "Cálculos dentro de grupos (ventanas)",
-          "Calcula un valor por fila usando las filas de su grupo: total del grupo, valor anterior, diferencia, "
-          "acumulado, ranking o media móvil. No elimina filas.",
-          "Para comparar cada observación con su grupo o con su propio pasado.",
+    Guide("window", "Within-group calculations (windows)",
+          "Computes one value per row from the rows of its group: group total, previous value, difference, "
+          "running total, rank or moving average. No rows are removed.",
+          "To compare each observation with its group or with its own past.",
           "panel", [
-              S("Total por cuenta", {"column": "balance", "func": "sum", "group_by": ["account"],
-                                     "alias": "account_total"},
-                "Cada fila recibe el total de su cuenta (como un groupby + transform)."),
-              S("Valor del mes anterior", {"column": "balance", "func": "shift", "group_by": ["account"],
+              S("Total per account", {"column": "balance", "func": "sum", "group_by": ["account"],
+                                      "alias": "account_total"},
+                "Each row gets the total of its account (like a groupby + transform)."),
+              S("Previous month's value", {"column": "balance", "func": "shift", "group_by": ["account"],
                                            "order_by": ["month"], "alias": "prev_balance"}, ORDER_TIP),
-              S("Variación mensual", {"column": "balance", "func": "diff", "group_by": ["account"],
-                                      "order_by": ["month"], "alias": "change"}),
-              S("Media móvil de 2 meses", {"column": "balance", "func": "rolling_mean", "size": 2,
+              S("Monthly change", {"column": "balance", "func": "diff", "group_by": ["account"],
+                                   "order_by": ["month"], "alias": "change"}),
+              S("2-month moving average", {"column": "balance", "func": "rolling_mean", "size": 2,
                                            "group_by": ["account"], "order_by": ["month"],
                                            "alias": "ma_2"}),
-              S("Ranking dentro de la cuenta", {"column": "balance", "func": "rank", "group_by": ["account"],
-                                                "descending": True, "alias": "rank"}),
-          ], tips=["Funciones de grupo: sum, mean, median, min, max, std, var, count, size, nunique, "
-                   "weighted_mean. De orden: shift, diff, pct_change, cumsum, cummax, cummin, cumcount, rank, "
+              S("Rank within the account", {"column": "balance", "func": "rank", "group_by": ["account"],
+                                            "descending": True, "alias": "rank"}),
+          ], tips=["Group functions: sum, mean, median, min, max, std, var, count, size, nunique, "
+                   "weighted_mean. Ordered: shift, diff, pct_change, cumsum, cummax, cummin, cumcount, rank, "
                    "rolling_sum / mean / min / max."]),
-    Guide("lag", "Rezago (valor anterior)",
-          "Trae el valor de periodos anteriores dentro de cada grupo, según un orden.",
-          "Para comparar con el mes anterior o construir variables de comportamiento pasado.",
-          "panel", [S("Mes anterior", {"column": "balance", "group_by": ["account"], "order_by": ["month"]},
+    Guide("lag", "Lag (previous value)",
+          "Brings the value from earlier periods within each group, following an order.",
+          "To compare with the previous month or build past-behaviour variables.",
+          "panel", [S("Previous month", {"column": "balance", "group_by": ["account"], "order_by": ["month"]},
                       ORDER_TIP),
-                    S("Hace 2 meses", {"column": "balance", "periods": 2, "group_by": ["account"],
+                    S("2 months ago", {"column": "balance", "periods": 2, "group_by": ["account"],
                                        "order_by": ["month"], "alias": "balance_lag2"})]),
-    Guide("lead", "Adelanto (valor siguiente)",
-          "Trae el valor de periodos posteriores dentro de cada grupo, según un orden.",
-          "Para construir variables objetivo: qué ocurrirá en los próximos periodos.",
-          "panel", [S("Mes siguiente", {"column": "days_past_due", "group_by": ["account"],
-                                        "order_by": ["month"]}, ORDER_TIP)]),
-    Guide("cumulative_sum", "Acumular magnitudes",
-          "Suma acumulada dentro de cada grupo siguiendo un orden (o lo que falta por acumular).",
-          "Para pagos acumulados, pérdidas acumuladas o saldos consolidados en el tiempo.",
-          "panel", [S("Pagos acumulados", {"column": "payment", "group_by": ["account"], "order_by": ["month"]},
-                      ORDER_TIP),
-                    S("Lo que queda por pagar", {"column": "payment", "group_by": ["account"],
-                                                 "order_by": ["month"], "direction": "forward",
-                                                 "alias": "remaining_payments"},
-                      "direction='forward' acumula desde la fila hasta el final.")]),
-    Guide("cumulative_flag", "Indicador acumulado",
-          "Marca con 1 las filas a partir de las cuales una condición ya ocurrió (o las filas en las que "
-          "ocurrirá dentro de un horizonte).",
-          "Para 'alguna vez en mora 90+' o para la variable objetivo 'incumple en los próximos n meses'.",
+    Guide("lead", "Lead (next value)",
+          "Brings the value from later periods within each group, following an order.",
+          "To build target variables: what will happen in the coming periods.",
+          "panel", [S("Next month", {"column": "days_past_due", "group_by": ["account"],
+                                     "order_by": ["month"]}, ORDER_TIP)]),
+    Guide("cumulative_sum", "Accumulate magnitudes",
+          "Running sum within each group following an order (or what is left to accumulate).",
+          "For cumulative payments, cumulative losses or balances consolidated over time.",
+          "panel", [S("Cumulative payments", {"column": "payment", "group_by": ["account"],
+                                              "order_by": ["month"]}, ORDER_TIP),
+                    S("What is left to pay", {"column": "payment", "group_by": ["account"],
+                                              "order_by": ["month"], "direction": "forward",
+                                              "alias": "remaining_payments"},
+                      "direction='forward' accumulates from the row to the end.")]),
+    Guide("cumulative_flag", "Cumulative indicator",
+          "Marks with 1 the rows from which a condition has already happened (or the rows where it will "
+          "happen within a horizon).",
+          "For 'ever 90+ days past due' or for the target variable 'defaults in the next n months'.",
           "panel", [
-              S("Alguna vez en mora 90+", {"where": "days_past_due >= 90", "alias": "ever_90",
+              S("Ever 90+ days past due", {"where": "days_past_due >= 90", "alias": "ever_90",
                                            "group_by": ["account"], "order_by": ["month"]}),
-              S("Incumple en los próximos 2 meses", {"where": "days_past_due >= 90", "alias": "bad_next_2",
-                                                     "group_by": ["account"], "order_by": ["month"],
-                                                     "direction": "forward", "size": 2}),
+              S("Defaults in the next 2 months", {"where": "days_past_due >= 90", "alias": "bad_next_2",
+                                                  "group_by": ["account"], "order_by": ["month"],
+                                                  "direction": "forward", "size": 2}),
           ]),
-    Guide("date_diff", "Diferencia entre fechas",
-          "Tiempo entre dos fechas en días, semanas, meses o años calendario.",
-          "Para plazos, antigüedad o tiempo hasta un evento.",
-          "fechas", [S("Días", {"start": "obs_date", "end": "default_date", "alias": "days_to_default"},
-                       "Si falta alguna de las fechas, el resultado es faltante."),
-                     S("Meses", {"start": "open_date", "end": "obs_date", "alias": "age_months",
+    Guide("date_diff", "Difference between dates",
+          "Time between two dates in calendar days, weeks, months or years.",
+          "For terms, ages or time to an event.",
+          "dates", [S("Days", {"start": "obs_date", "end": "default_date", "alias": "days_to_default"},
+                      "If either date is missing, the result is missing."),
+                    S("Months", {"start": "open_date", "end": "obs_date", "alias": "age_months",
                                  "unit": "months"})]),
-    Guide("time_window_flag", "Ventana temporal",
-          "Marca las filas cuya fecha cae dentro de un horizonte relativo a una fecha de referencia.",
-          "Para 'incumplimiento en los 12 meses posteriores a la observación' y definiciones similares.",
-          "fechas", [S("Default en 12 meses", {"date": "default_date", "reference": "obs_date", "start": 0,
-                                               "end": 12, "alias": "default_12m"},
-                       "Por defecto el intervalo es (inicio, fin]: después de la referencia y hasta 12 meses."),
-                     S("Ambos extremos", {"date": "default_date", "reference": "obs_date", "start": -1,
-                                          "end": 12, "closed": "both", "alias": "window"})]),
+    Guide("time_window_flag", "Time window",
+          "Marks the rows whose date falls within a horizon relative to a reference date.",
+          "For 'default within 12 months after the observation' and similar definitions.",
+          "dates", [S("Default within 12 months", {"date": "default_date", "reference": "obs_date",
+                                                   "start": 0, "end": 12, "alias": "default_12m"},
+                      "By default the interval is (start, end]: after the reference and up to 12 months."),
+                    S("Both endpoints", {"date": "default_date", "reference": "obs_date", "start": -1,
+                                         "end": 12, "closed": "both", "alias": "window"})]),
     # ------------------------------------------------------------------ transformation
-    Guide("derive", "Crear variables con fórmulas",
-          "Crea o reemplaza columnas a partir de expresiones aritméticas, lógicas, matemáticas o de fechas.",
-          "Para cualquier variable calculada: EAD, pérdida esperada, márgenes, indicadores, etc.",
-          "prestamos", [
-              S("EAD y pérdida esperada", {"expressions": {"ead": "balance * ccf",
-                                                           "expected_loss": "pd * lgd * ead"}},
-                "Una expresión puede usar las columnas creadas antes en la misma operación."),
-              S("Indicador lógico", {"expressions": {"high_risk": "pd > 0.1 and days_past_due > 30"}}),
-              S("División por cero → faltante", {"expressions": {"x": "balance / (ccf - 1)"}},
-                "Donde ccf = 1 el divisor es 0 y el resultado es faltante (zero_division='null')."),
-              S("División por cero → error", {"expressions": {"x": "balance / (ccf - 1)"},
-                                               "zero_division": "error"}, fails=True),
+    Guide("derive", "Create variables with formulas",
+          "Creates or replaces columns from arithmetic, logical, mathematical or date expressions.",
+          "For any calculated variable: EAD, expected loss, margins, indicators, etc.",
+          "loans", [
+              S("EAD and expected loss", {"expressions": {"ead": "balance * ccf",
+                                                          "expected_loss": "pd * lgd * ead"}},
+                "An expression may use the columns created before it in the same operation."),
+              S("Logical indicator", {"expressions": {"high_risk": "pd > 0.1 and days_past_due > 30"}}),
+              S("Division by zero → missing", {"expressions": {"x": "balance / (ccf - 1)"}},
+                "Where ccf = 1 the divisor is 0 and the result is missing (zero_division='null')."),
+              S("Division by zero → error", {"expressions": {"x": "balance / (ccf - 1)"},
+                                             "zero_division": "error"}, fails=True),
           ], ["loan_id", "balance", "ccf", "pd", "lgd", "days_past_due"], tips=[EXPR_TIP]),
-    Guide("case_when", "Clasificación condicional",
-          "Asigna un valor según reglas evaluadas en orden: gana la primera que se cumple.",
-          "Para clasificar en niveles de riesgo, tramos o categorías de negocio.",
-          "prestamos", [
-              S("Nivel de riesgo", {"alias": "risk", "rules": [{"when": "pd >= 0.2", "then": "high"},
-                                                               {"when": "pd >= 0.05", "then": "medium"}],
-                                    "default": "low"},
-                "El préstamo con pd 0.40 cumple ambas reglas: gana la primera ('high')."),
-              S("Valor de otra columna", {"alias": "exposure", "rules": [
+    Guide("case_when", "Conditional classification",
+          "Assigns a value according to rules evaluated in order: the first one that matches wins.",
+          "To classify into risk levels, bands or business categories.",
+          "loans", [
+              S("Risk level", {"alias": "risk", "rules": [{"when": "pd >= 0.2", "then": "high"},
+                                                          {"when": "pd >= 0.05", "then": "medium"}],
+                               "default": "low"},
+                "The loan with pd 0.40 matches both rules: the first one wins ('high')."),
+              S("Value from another column", {"alias": "exposure", "rules": [
                   {"when": "status == 'A'", "then": {"column": "balance"}}], "default": 0}),
           ], ["loan_id", "pd", "status", "balance"], tips=[EXPR_TIP]),
-    Guide("flag", "Variable indicadora",
-          "Crea una columna con 1 cuando se cumple la condición y 0 en caso contrario.",
-          "Para marcar incumplimiento, segmentos o cualquier condición de negocio.",
-          "prestamos", [S("Mora 90+", {"where": "days_past_due >= 90", "alias": "default_flag"}),
-                        S("Etiquetas propias", {"where": "segment == 'retail'", "alias": "is_retail",
-                                                "true_value": "sí", "false_value": "no"})],
+    Guide("flag", "Indicator variable",
+          "Creates a column with 1 when the condition holds and 0 otherwise.",
+          "To mark default, segments or any business condition.",
+          "loans", [S("90+ days past due", {"where": "days_past_due >= 90", "alias": "default_flag"}),
+                    S("Custom labels", {"where": "segment == 'retail'", "alias": "is_retail",
+                                        "true_value": "yes", "false_value": "no"})],
           LOANS_BASIC, tips=[EXPR_TIP]),
-    Guide("bin_values", "Clasificar en intervalos",
-          "Asigna cada valor numérico al intervalo en que cae, según límites dados.",
-          "Para tramos de mora, de saldo o de puntaje.",
-          "prestamos", [S("Tramos de mora", {"column": "days_past_due", "edges": [0, 30, 90, 9999],
-                                             "labels": ["0-30", "31-90", "90+"]},
-                          "Intervalos (a, b]: 30 cae en '0-30'. include_lowest incluye el 0."),
-                        S("Sin etiquetas", {"column": "balance", "edges": [0, 1000, 5000]})], LOANS_BASIC),
-    Guide("one_hot", "Variables dummy (one-hot)",
-          "Crea una columna 0/1 por cada categoría de una variable.",
-          "Para usar variables categóricas en modelos que requieren números.",
-          "prestamos", [S("Segmento", {"columns": ["segment"]}),
-                        S("Prefijo y sin la primera", {"columns": ["segment"], "prefix": "seg", "drop_first": True},
-                          "drop_first evita la colinealidad en regresiones.")],
+    Guide("bin_values", "Classify into intervals",
+          "Assigns each numeric value to the interval it falls in, according to given edges.",
+          "For days-past-due, balance or score bands.",
+          "loans", [S("Days-past-due bands", {"column": "days_past_due", "edges": [0, 30, 90, 9999],
+                                              "labels": ["0-30", "31-90", "90+"]},
+                      "Intervals (a, b]: 30 falls in '0-30'. include_lowest includes 0."),
+                    S("No labels", {"column": "balance", "edges": [0, 1000, 5000]})], LOANS_BASIC),
+    Guide("one_hot", "Dummy variables (one-hot)",
+          "Creates one 0/1 column per category of a variable.",
+          "To use categorical variables in models that need numbers.",
+          "loans", [S("Segment", {"columns": ["segment"]}),
+                    S("Prefix and drop the first", {"columns": ["segment"], "prefix": "seg", "drop_first": True},
+                      "drop_first avoids collinearity in regressions.")],
           ["loan_id", "segment", "status"]),
-    Guide("math_transform", "Funciones matemáticas",
-          "Aplica una función a una columna: logaritmo, raíz, redondeo, techo, piso, valor absoluto, "
-          "exponencial o potencia.",
-          "Para transformar variables asimétricas, redondear resultados o calcular potencias.",
-          "prestamos", [S("Logaritmo", {"column": "balance", "function": "log", "alias": "log_balance"}),
-                        S("Redondear", {"column": "pd", "function": "round", "digits": 1, "alias": "pd_1"},
-                          "Redondeo bancario (half-even): un 5 final va al par más cercano, 0.15 → 0.2 y 0.05 → 0.0."),
-                        S("Potencia", {"column": "pd", "function": "power", "exponent": 2, "alias": "pd_sq"})],
+    Guide("math_transform", "Mathematical functions",
+          "Applies a function to a column: logarithm, square root, rounding, ceiling, floor, absolute value, "
+          "exponential or power.",
+          "To transform skewed variables, round results or compute powers.",
+          "loans", [S("Logarithm", {"column": "balance", "function": "log", "alias": "log_balance"}),
+                    S("Round", {"column": "pd", "function": "round", "digits": 1, "alias": "pd_1"},
+                      "Banker's rounding (half-even): a trailing 5 goes to the nearest even digit, 0.15 → 0.2 "
+                      "and 0.05 → 0.0."),
+                    S("Power", {"column": "pd", "function": "power", "exponent": 2, "alias": "pd_sq"})],
           ["loan_id", "balance", "pd"]),
-    Guide("ratio", "Razones, tasas y proporciones",
-          "Divide dos magnitudes (columnas o números) y opcionalmente escala el resultado.",
-          "Para tasas de pago, porcentajes o indicadores relativos.",
-          "panel", [S("Tasa de pago %", {"numerator": "payment", "denominator": "balance", "alias": "pay_rate",
+    Guide("ratio", "Ratios, rates and proportions",
+          "Divides two magnitudes (columns or numbers) and optionally scales the result.",
+          "For payment rates, percentages or relative indicators.",
+          "panel", [S("Payment rate %", {"numerator": "payment", "denominator": "balance", "alias": "pay_rate",
                                          "scale": 100}),
-                    S("Denominador cero", {"numerator": "balance", "denominator": "payment",
+                    S("Zero denominator", {"numerator": "balance", "denominator": "payment",
                                            "alias": "months_to_pay"},
-                      "Donde payment = 0 el resultado queda faltante en vez de infinito o error.")]),
-    Guide("weighted_average", "Promedio ponderado",
-          "Calcula sum(valor × peso) / sum(peso), por grupo o conservando todas las filas.",
-          "Para tasas o PD promedio ponderadas por saldo.",
-          "prestamos", [
-              S("Una fila por segmento", {"value": "pd", "weight": "balance", "group_by": ["segment"]}),
-              S("Conservar las filas", {"value": "pd", "weight": "balance", "group_by": ["segment"],
-                                        "keep_rows": True, "alias": "segment_wpd"},
-                "keep_rows=True añade el promedio del grupo a cada fila."),
+                      "Where payment = 0 the result is missing instead of infinity or an error.")]),
+    Guide("weighted_average", "Weighted average",
+          "Computes sum(value × weight) / sum(weight), by group or keeping every row.",
+          "For rates or average PD weighted by balance.",
+          "loans", [
+              S("One row per segment", {"value": "pd", "weight": "balance", "group_by": ["segment"]}),
+              S("Keep the rows", {"value": "pd", "weight": "balance", "group_by": ["segment"],
+                                  "keep_rows": True, "alias": "segment_wpd"},
+                "keep_rows=True adds the group average to every row."),
           ], ["loan_id", "segment", "balance", "pd"],
-          tips=["Las filas con valor o peso faltante no participan."]),
-    Guide("discount_cashflow", "Descontar flujos (valor presente)",
-          "Calcula el valor presente: monto / (1 + tasa) ^ periodos (o con capitalización continua).",
-          "Para recuperaciones, flujos esperados o comparaciones en el tiempo.",
-          "prestamos", [
-              S("Tasa por préstamo", {"amount": "balance", "rate": "rate", "periods": "month", "alias": "pv"}),
-              S("Tasa fija 10 %", {"amount": "balance", "rate": 0.1, "periods": 2, "alias": "pv"}),
-              S("Continua", {"amount": "balance", "rate": "rate", "periods": "month", "alias": "pv",
-                             "method": "continuous"}, "monto × e^(−tasa × periodos)."),
+          tips=["Rows with a missing value or weight are left out."]),
+    Guide("discount_cashflow", "Discount cash flows (present value)",
+          "Computes the present value: amount / (1 + rate) ^ periods (or with continuous compounding).",
+          "For recoveries, expected cash flows or comparisons over time.",
+          "loans", [
+              S("Rate per loan", {"amount": "balance", "rate": "rate", "periods": "month", "alias": "pv"}),
+              S("Fixed 10 % rate", {"amount": "balance", "rate": 0.1, "periods": 2, "alias": "pv"}),
+              S("Continuous", {"amount": "balance", "rate": "rate", "periods": "month", "alias": "pv",
+                               "method": "continuous"}, "amount × e^(−rate × periods)."),
           ], ["loan_id", "balance", "rate", "month"],
-          tips=["monto, tasa y periodos aceptan una columna o un número."]),
-    Guide("apply_factor", "Aplicar factores de ajuste",
-          "Multiplica (o divide) una magnitud por un factor fijo o por otra columna.",
-          "Para CCF, factores de penalización, conversión de moneda o ajustes regulatorios.",
-          "prestamos", [S("EAD = saldo × CCF", {"column": "balance", "factor": "ccf", "alias": "ead"}),
-                        S("Factor fijo", {"column": "balance", "factor": 1.25, "alias": "stressed"}),
-                        S("Dividir", {"column": "balance", "factor": 1000, "operation": "divide",
-                                      "alias": "balance_k"})], ["loan_id", "balance", "ccf"]),
-    Guide("clip_values", "Límites y restricciones",
-          "Recorta los valores a un mínimo y / o un máximo (fijos o de otra columna).",
-          "Para aplicar pisos regulatorios (PD mínima), topes o acotar valores extremos.",
-          "prestamos", [S("PD entre 3 % y 50 %", {"column": "pd", "lower": 0.03, "upper": 0.5}),
-                        S("Solo piso", {"column": "pd", "lower": 0.05, "alias": "pd_floor"})],
+          tips=["amount, rate and periods accept a column or a number."]),
+    Guide("apply_factor", "Apply adjustment factors",
+          "Multiplies (or divides) a magnitude by a fixed factor or by another column.",
+          "For CCF, penalty factors, currency conversion or regulatory adjustments.",
+          "loans", [S("EAD = balance × CCF", {"column": "balance", "factor": "ccf", "alias": "ead"}),
+                    S("Fixed factor", {"column": "balance", "factor": 1.25, "alias": "stressed"}),
+                    S("Divide", {"column": "balance", "factor": 1000, "operation": "divide",
+                                 "alias": "balance_k"})], ["loan_id", "balance", "ccf"]),
+    Guide("clip_values", "Limits and constraints",
+          "Clips the values to a minimum and / or a maximum (fixed or from another column).",
+          "To apply regulatory floors (minimum PD), caps or bound extreme values.",
+          "loans", [S("PD between 3 % and 50 %", {"column": "pd", "lower": 0.03, "upper": 0.5}),
+                    S("Floor only", {"column": "pd", "lower": 0.05, "alias": "pd_floor"})],
           ["loan_id", "pd"]),
     # ------------------------------------------------------------------ validation
-    Guide("validate", "Validar reglas de calidad",
-          "Evalúa reglas sin modificar los datos: unicidad, completitud, faltantes, dominios, rangos, formatos, "
-          "tipos, reglas de negocio, orden temporal, monotonía, comparación de cálculos e integridad referencial.",
-          "Para documentar y cuantificar la calidad de la información antes de usarla.",
-          "prestamos", [
-              S("Indicador por fila", {"checks": [{"type": "not_null", "column": "balance"},
-                                                  {"type": "range", "column": "pd", "min": 0, "max": 0.5}],
-                                       "mode": "flag"},
-                "mode='flag' añade una columna verdadero / falso por regla: True = cumple."),
-              S("Filas que incumplen", {"checks": [{"type": "in_set", "column": "status", "values": ["A", "I"]},
-                                                   {"type": "rule", "expr": "days_past_due < 180",
-                                                    "name": "dpd_lt_180"}],
-                                        "mode": "failures"}),
-              S("Resumen por regla", {"checks": [{"type": "unique", "columns": ["client_id"]},
-                                                 {"type": "completeness", "columns": ["balance", "segment"],
-                                                  "threshold": 0.9},
-                                                 {"type": "range", "columns": ["pd"], "min": 0, "max": 0.5}],
-                                      "mode": "summary", "output": "quality_report"},
-                "Por regla: evaluados, incumplen, % y si pasa. " + OUTPUT_TIP),
-              S("Integridad referencial", {"checks": [{"type": "referential", "columns": ["client_id"],
-                                                       "other": "clients"}], "mode": "failures"},
-                "Préstamos cuyo cliente no existe en el maestro."),
+    Guide("validate", "Validate quality rules",
+          "Evaluates rules without changing the data: uniqueness, completeness, missing values, domains, "
+          "ranges, formats, types, business rules, temporal order, monotonicity, calculation comparison and "
+          "referential integrity.",
+          "To document and measure the quality of the information before using it.",
+          "loans", [
+              S("Indicator per row", {"checks": [{"type": "not_null", "column": "balance"},
+                                                 {"type": "range", "column": "pd", "min": 0, "max": 0.5}],
+                                      "mode": "flag"},
+                "mode='flag' adds one true / false column per rule: True = passes."),
+              S("Failing rows", {"checks": [{"type": "in_set", "column": "status", "values": ["A", "I"]},
+                                            {"type": "rule", "expr": "days_past_due < 180",
+                                             "name": "dpd_lt_180"}],
+                                 "mode": "failures"}),
+              S("Summary per rule", {"checks": [{"type": "unique", "columns": ["client_id"]},
+                                                {"type": "completeness", "columns": ["balance", "segment"],
+                                                 "threshold": 0.9},
+                                                {"type": "range", "columns": ["pd"], "min": 0, "max": 0.5}],
+                                     "mode": "summary", "output": "quality_report"},
+                "Per rule: evaluated, failed, % and whether it passes. " + OUTPUT_TIP),
+              S("Referential integrity", {"checks": [{"type": "referential", "columns": ["client_id"],
+                                                      "other": "clients"}], "mode": "failures"},
+                "Loans whose client does not exist in the master table."),
           ], LOANS_BASIC, datasets=["clients"],
-          tips=["Tipos de regla: not_null, completeness, unique, in_set, range, regex, dtype, rule, "
+          tips=["Rule types: not_null, completeness, unique, in_set, range, regex, dtype, rule, "
                 "temporal_order, monotonic, compare, referential.",
-                "Cada regla acepta 'name' (nombre en el resultado) y 'max_failed_pct' (tolerancia).",
+                "Every rule accepts 'name' (its name in the result) and 'max_failed_pct' (tolerance).",
                 EXPR_TIP]),
-    Guide("reconcile", "Conciliar con otra fuente",
-          "Compara registro a registro con otra fuente por llaves: si está en ambas y si los valores coinciden "
-          "(con tolerancia).",
-          "Para conciliar el sistema fuente con el modelo, dos cortes o dos implementaciones.",
-          "prestamos", [
-              S("Detalle", {"other": "system_b", "keys": ["loan_id"], "compare": ["balance"]},
-                "Una fila por llave con ambos valores, si coinciden y la diferencia."),
-              S("Solo discrepancias", {"other": "system_b", "keys": ["loan_id"], "compare": ["balance"],
-                                       "mode": "mismatches"}),
-              S("Resumen con tolerancia", {"other": "system_b", "keys": ["loan_id"], "compare": ["balance"],
+    Guide("reconcile", "Reconcile with another source",
+          "Compares record by record with another source by keys: whether it is in both and whether the values "
+          "match (with a tolerance).",
+          "To reconcile the source system with the model, two cut-offs or two implementations.",
+          "loans", [
+              S("Detail", {"other": "system_b", "keys": ["loan_id"], "compare": ["balance"]},
+                "One row per key with both values, whether they match and the difference."),
+              S("Mismatches only", {"other": "system_b", "keys": ["loan_id"], "compare": ["balance"],
+                                    "mode": "mismatches"}),
+              S("Summary with tolerance", {"other": "system_b", "keys": ["loan_id"], "compare": ["balance"],
                                            "tolerance": 5, "mode": "summary", "output": "reconciliation"},
-                "Diferencias de hasta 5 se consideran iguales. " + OUTPUT_TIP),
+                "Differences of up to 5 count as equal. " + OUTPUT_TIP),
           ], ["loan_id", "balance"], datasets=["system_b"]),
 ]
 
@@ -623,102 +641,108 @@ GUIDES: Dict[str, Guide] = {g.name: g for g in GUIDES_LIST}
 
 # Parameters without their own help text in the registry
 COMMON_PARAM_HELP = {
-    "alias": "Nombre de la columna resultado",
-    "column": "Columna sobre la que se opera",
-    "columns": "Columnas sobre las que se opera",
-    "group_by": "Calcular dentro de cada grupo definido por estas columnas",
-    "order_by": "Orden de las filas dentro de cada grupo",
-    "output": "Guardar el resultado como dataset con este nombre y dejar los datos sin cambios",
-    "threshold": "Proporción mínima de valores no faltantes (0 a 1)",
-    "empty_threshold": "Proporción de faltantes a partir de la cual una columna se considera vacía",
-    "remove_empty": "Eliminar las filas / columnas vacías",
-    "remove_accents": "Quitar acentos",
-    "snake_case": "Convertir a snake_case",
-    "snakecase": "Convertir el texto a snake_case",
-    "clean_text": "Quitar espacios sobrantes",
-    "case": "Mayúsculas (upper), minúsculas (lower) o sin cambio (keep)",
-    "strip": "Quitar espacios al inicio y al final",
-    "periods": "Cuántos periodos desplazarse",
-    "direction": "backward: hacia atrás (pasado); forward: hacia adelante (futuro)",
-    "operation": "Tipo de transformación",
-    "part": "Parte de la fecha (operation='part')",
-    "unit": "Unidad de tiempo",
-    "other": "Otro dataset o columna",
-    "start": "Inicio",
-    "end": "Fin",
-    "where": "Condición (expresión)",
-    "true_value": "Valor cuando se cumple",
-    "false_value": "Valor cuando no se cumple",
-    "labels": "Etiquetas de los intervalos (una menos que los límites)",
-    "function": "Función matemática",
-    "method": "periodic: (1 + tasa) ^ periodos; continuous: e^(tasa × periodos)",
-    "count_name": "Nombre de la columna de conteo",
-    "how": "Tipo de unión",
-    "separator": "Separador entre prefijo y categoría",
-    "drop_first": "Omitir la primera categoría",
-    "dtype": "Tipo de las columnas 0/1",
-    "nulls_last": "Faltantes al final",
-    "offset": "Número de la primera fila",
-    "name": "Nombre de la columna",
-    "default": "Valor por defecto",
-    "row_index": "Fila (desde 0) que contiene los nombres",
-    "drop_promoted_row": "Eliminar esa fila de los datos",
-    "n": "Número de filas / periodos",
-    "last": "True: desde el final",
-    "old": "Nombre actual",
-    "new": "Nombre nuevo",
-    "mode": "Forma del resultado",
-    "rank_method": "Cómo se numeran los empates",
-    "indicator_suffix": "Sufijo de las columnas indicadoras",
-    "descending": "Orden descendente",
-    "include_lowest": "Incluir el límite inferior en el primer intervalo",
-    "zero_division": "División por cero: null (faltante), inf (infinito) o error",
-    "value": "Columna con los valores",
-    "weight": "Columna con los pesos (ponderador)",
+    "alias": "Name of the result column",
+    "column": "Column to operate on",
+    "columns": "Columns to operate on",
+    "group_by": "Compute within each group defined by these columns",
+    "order_by": "Order of the rows within each group",
+    "output": "Store the result as a dataset with this name and leave the data unchanged",
+    "threshold": "Minimum share of non-missing values (0 to 1)",
+    "empty_threshold": "Share of missing values from which a column counts as empty",
+    "remove_empty": "Remove the empty rows / columns",
+    "remove_accents": "Remove accents",
+    "snake_case": "Convert to snake_case",
+    "snakecase": "Convert the text to snake_case",
+    "clean_text": "Remove extra spaces",
+    "case": "Upper case (upper), lower case (lower) or unchanged (keep)",
+    "strip": "Remove leading and trailing spaces",
+    "periods": "How many periods to shift",
+    "direction": "backward: looking back (past); forward: looking ahead (future)",
+    "operation": "Kind of transformation",
+    "part": "Part of the date (operation='part')",
+    "unit": "Time unit",
+    "other": "Other dataset or column",
+    "start": "Start",
+    "end": "End",
+    "where": "Condition (expression)",
+    "true_value": "Value when it holds",
+    "false_value": "Value when it does not hold",
+    "labels": "Interval labels (one fewer than the edges)",
+    "function": "Mathematical function",
+    "method": "periodic: (1 + rate) ^ periods; continuous: e^(rate × periods)",
+    "count_name": "Name of the count column",
+    "how": "Join type",
+    "separator": "Separator between prefix and category",
+    "drop_first": "Skip the first category",
+    "dtype": "Type of the 0/1 columns",
+    "nulls_last": "Missing values last",
+    "offset": "Number of the first row",
+    "name": "Column name",
+    "default": "Default value",
+    "row_index": "Row (from 0) that holds the names",
+    "drop_promoted_row": "Remove that row from the data",
+    "n": "Number of rows / periods",
+    "last": "True: from the end",
+    "old": "Current name",
+    "new": "New name",
+    "mode": "Shape of the result",
+    "rank_method": "How ties are numbered",
+    "indicator_suffix": "Suffix of the indicator columns",
+    "descending": "Descending order",
+    "include_lowest": "Include the lower edge in the first interval",
+    "zero_division": "Division by zero: null (missing), inf (infinity) or error",
+    "value": "Column with the values",
+    "weight": "Column with the weights",
 }
 
 PARAM_KIND_LABELS = {
-    "column": "columna", "columns": "lista de columnas", "new_column": "nombre de columna nueva",
-    "int": "entero", "float": "número", "bool": "sí / no", "choice": "opción", "str": "texto",
-    "mapping": "diccionario JSON", "list": "lista JSON", "condition": "condición", "expression": "expresión",
-    "dataset": "dataset (alias)", "datasets": "datasets (alias)", "any": "valor",
+    "column": "column", "columns": "list of columns", "new_column": "new column name",
+    "int": "integer", "float": "number", "bool": "yes / no", "choice": "option", "str": "text",
+    "mapping": "JSON dictionary", "list": "JSON list", "condition": "condition", "expression": "expression",
+    "dataset": "dataset (alias)", "datasets": "datasets (alias)", "any": "value",
 }
 
 
-def get_guide(name: str) -> Optional[Guide]:
-    return GUIDES.get(name)
+def get_guide(name: str, lang: str = i18n.DEFAULT) -> Optional[Guide]:
+    guide = GUIDES.get(name)
+    return guide.translated(lang) if guide else None
 
 
-def param_help(param: registry.Param) -> str:
-    """Spanish help of a parameter: its own help, else the shared one."""
+def param_help(param: registry.Param, lang: str = i18n.DEFAULT) -> str:
+    """Help of a parameter: its own help, else the shared one."""
     own = param.help or ""
-    if own and not own.startswith("Store the result"):
-        return own
-    return COMMON_PARAM_HELP.get(param.name, own)
+    if not own or own.startswith("Store the result"):
+        own = COMMON_PARAM_HELP.get(param.name, own)
+    return i18n.t(own, lang)
 
 
-def param_table(spec: registry.OperationSpec) -> List[Dict[str, str]]:
+PARAM_TABLE_COLUMNS = ("parameter", "kind", "default", "description")
+
+
+def param_table(spec: registry.OperationSpec, lang: str = i18n.DEFAULT) -> List[Dict[str, str]]:
+    """One row per parameter, keyed by :data:`PARAM_TABLE_COLUMNS`."""
     rows = []
     for p in spec.params:
         if p.required:
-            default = "obligatorio"
+            default = i18n.t("required", lang)
         elif p.default is None:
             default = "—"
         else:
             default = json.dumps(p.default, ensure_ascii=False, default=str)
-        text = param_help(p)
+        text = param_help(p, lang)
         if p.choices:
-            text = (text + " · " if text else "") + "opciones: " + ", ".join(str(c) for c in p.choices)
-        rows.append({"parámetro": p.name, "tipo": PARAM_KIND_LABELS.get(p.kind, p.kind),
-                     "por defecto": default, "descripción": text})
+            text = (text + " · " if text else "") + i18n.t("options", lang) + ": " + \
+                ", ".join(str(c) for c in p.choices)
+        rows.append({"parameter": p.name, "kind": i18n.t(PARAM_KIND_LABELS.get(p.kind, p.kind), lang),
+                     "default": default, "description": text})
     return rows
 
 
-def catalog_items_for(name: str) -> List[str]:
-    """Catalog items ('5. Tratamiento de valores faltantes') that use the operation."""
+def catalog_items_for(name: str, lang: str = i18n.DEFAULT) -> List[str]:
+    """Catalog items ('5. Missing value treatment') that use the operation."""
     from databroom.core.catalog import ITEMS
 
-    return [f"{item.number}. {item.name}" for item in ITEMS
+    return [f"{item.number}. {i18n.t(item.name, lang)}" for item in ITEMS
             if name in item.operations or any(op == name for op, _ in item.steps)]
 
 
@@ -808,32 +832,46 @@ class FrameDiff:
     def changed_cells(self) -> int:
         return 0 if self.changed is None else int(self.changed.to_numpy().sum())
 
-    def summary(self, before, after) -> List[str]:
+    def summary(self, before, after, lang: str = i18n.DEFAULT, colors: bool = True) -> List[str]:
+        """What changed, one line each. ``colors`` adds where the change is highlighted in the GUI."""
+        t = partial(i18n.t, lang=lang)
+        names = partial(_names, quote="`" if colors else "")
         lines = []
         rows_before, rows_after = len(before), len(after)
         if self.reshaped:
-            lines.append(f"Resultado con otra estructura: {rows_after} filas × {len(after.columns)} columnas.")
+            lines.append(t("Result with a different structure: {rows} rows × {cols} columns.",
+                           rows=rows_after, cols=len(after.columns)))
         if self.renamed:
-            lines.append("Columnas renombradas: " + ", ".join(f"`{a}` → `{b}`" for a, b in self.renamed.items()))
+            q = "`" if colors else ""
+            lines.append(t("Renamed columns: {names}",
+                           names=", ".join(f"{q}{a}{q} → {q}{b}{q}" for a, b in self.renamed.items())))
         if self.new_columns:
-            lines.append("Columnas nuevas: " + ", ".join(f"`{c}`" for c in self.new_columns))
+            lines.append(t("New columns: {names}", names=names(self.new_columns)))
         if self.removed_columns and not self.reshaped:
-            lines.append("Columnas eliminadas: " + ", ".join(f"`{c}`" for c in self.removed_columns))
+            lines.append(t("Removed columns: {names}", names=names(self.removed_columns)))
         if self.columns_moved:
-            lines.append("Columnas en otro orden.")
+            lines.append(t("Columns in a different order."))
         if self.mixed:
-            lines.append(f"Cambiaron filas y valores a la vez: {rows_before} → {rows_after} filas.")
+            lines.append(t("Rows and values changed at once: {before} → {after} rows.",
+                           before=rows_before, after=rows_after))
         if self.removed_rows is not None and any(self.removed_rows):
-            lines.append(f"Filas eliminadas: {sum(self.removed_rows)} (en rojo en la entrada)")
+            lines.append(t("Rows removed: {n}", n=sum(self.removed_rows))
+                         + (" " + t("(red in the input)") if colors else ""))
         if self.added_rows is not None and any(self.added_rows):
-            lines.append(f"Filas nuevas: {sum(self.added_rows)} (en verde en el resultado)")
+            lines.append(t("New rows: {n}", n=sum(self.added_rows))
+                         + (" " + t("(green in the result)") if colors else ""))
         if self.reordered:
-            lines.append("Las mismas filas, en otro orden.")
+            lines.append(t("The same rows, in a different order."))
         if self.changed_cells:
-            lines.append(f"Valores modificados: {self.changed_cells} (en amarillo)")
+            lines.append(t("Values changed: {n}", n=self.changed_cells)
+                         + (" " + t("(yellow)") if colors else ""))
         if not lines:
-            lines.append("Sin cambios en los datos.")
+            lines.append(t("No changes in the data."))
         return lines
+
+
+def _names(columns: List[str], quote: str = "`") -> str:
+    return ", ".join(f"{quote}{c}{quote}" for c in columns)
 
 
 def _cell_key(value: Any) -> Any:
@@ -939,12 +977,12 @@ def _py(value: Any) -> str:
 
 
 def api_snippet(name: str, params: Dict[str, Any], datasets: List[str]) -> str:
-    lines = ["from databroom import Broom", "", 'broom = Broom.from_file("datos.csv")']
+    lines = ["from databroom import Broom", "", 'broom = Broom.from_file("data.csv")']
     lines += [f'broom.add_dataset("{alias}", "{alias}.csv")' for alias in datasets]
     args = ", ".join(f"{k}={_py(v)}" for k, v in params.items())
     lines += [f"broom.{name}({args})", "", "df = broom.get_df()"]
     if registry.get(name).supports_output and params.get("output"):
-        lines.append(f'resultado = broom.get_dataset("{params["output"]}")')
+        lines.append(f'result = broom.get_dataset("{params["output"]}")')
     return "\n".join(lines)
 
 
@@ -954,9 +992,9 @@ def json_snippet(name: str, params: Dict[str, Any]) -> str:
 
 def cli_snippet(name: str, params: Dict[str, Any], datasets: List[str]) -> str:
     step = json.dumps(params, ensure_ascii=False)
-    parts = ["databroom clean datos.csv"]
+    parts = ["databroom clean data.csv"]
     parts += [f"--dataset {alias}={alias}.csv" for alias in datasets]
-    parts += [f"--step '{name}={step}'" if params else f"--step '{name}'", "--output-file limpio.csv"]
+    parts += [f"--step '{name}={step}'" if params else f"--step '{name}'", "--output-file clean.csv"]
     return " \\\n  ".join(parts)
 
 

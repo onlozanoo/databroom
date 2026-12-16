@@ -1,31 +1,31 @@
-# Referencia de operaciones
+# Operations reference
 
-Documento generado con `python tools/gen_docs.py` a partir del registro de operaciones
-(`databroom/core/registry.py`). Todas las operaciones están disponibles en la API
-(`broom.<operación>(...)` o `broom.apply("<operación>", ...)`), en el CLI
-(`databroom clean datos.csv --step '<operación>={...}'`), en la GUI (panel *Catálogo de
-operaciones*) y en los pipelines JSON (`{"function": ..., "kwargs": {...}}`).
+Generated with `python tools/gen_docs.py` from the operation registry
+(`databroom/core/registry.py`). Every operation is available in the API
+(`broom.<operation>(...)` or `broom.apply("<operation>", ...)`), in the CLI
+(`databroom clean data.csv --step '<operation>={...}'`), in the GUI (*Operation catalog*
+panel) and in JSON pipelines (`{"function": ..., "kwargs": {...}}`).
 
-- **base**: operación con implementación propia en pandas y polars.
-- **preset**: configuración predefinida que se expande en operaciones base
-  (misma ejecución y mismo código generado que esas operaciones).
-- **original**: operaciones de versiones anteriores (identificadores y parámetros sin cambios).
-- Parámetros con `*` son obligatorios. `output` (cuando existe) guarda el resultado como
-  dataset con nombre y deja los datos actuales sin cambios.
+- **base**: operation with its own pandas and polars implementation.
+- **preset**: predefined configuration that expands into base operations
+  (same execution and same generated code as those operations).
+- **original**: operations from earlier versions (identifiers and parameters unchanged).
+- Parameters marked `*` are required. `output` (when present) stores the result as a
+  named dataset and leaves the current data unchanged.
 
-## Índice
+## Index
 
-- **Selección**: [`drop_columns`](#drop_columns), [`filter_rows`](#filter_rows), [`keep_columns`](#keep_columns), [`select_columns`](#select_columns)
-- **Limpieza**: [`clean_all`](#clean_all), [`clean_rows`](#clean_rows), [`drop_duplicates`](#drop_duplicates), [`handle_missing`](#handle_missing), [`normalize_values`](#normalize_values), [`remove_empty_cols`](#remove_empty_cols), [`remove_empty_rows`](#remove_empty_rows), [`replace_values`](#replace_values), [`standardize_values`](#standardize_values), [`transform_text`](#transform_text)
-- **Estandarización**: [`cast_types`](#cast_types), [`date_transform`](#date_transform), [`normalize_keys`](#normalize_keys)
-- **Estructuración**: [`add_row_index`](#add_row_index), [`clean_columns`](#clean_columns), [`normalize_column_names`](#normalize_column_names), [`promote_headers`](#promote_headers), [`remove_n_rows`](#remove_n_rows), [`rename_column`](#rename_column), [`rename_columns`](#rename_columns), [`reorder_columns`](#reorder_columns), [`sort_rows`](#sort_rows), [`standardize_column_names`](#standardize_column_names)
-- **Integración**: [`concat`](#concat), [`join`](#join)
-- **Agregación**: [`aggregate`](#aggregate), [`value_counts`](#value_counts)
-- **Series temporales**: [`window`](#window), [`cumulative_flag`](#cumulative_flag), [`date_diff`](#date_diff), [`lag`](#lag), [`lead`](#lead), [`time_window_flag`](#time_window_flag)
-- **Transformación**: [`derive`](#derive), [`one_hot`](#one_hot), [`apply_factor`](#apply_factor), [`bin_values`](#bin_values), [`case_when`](#case_when), [`clip_values`](#clip_values), [`cumulative_sum`](#cumulative_sum), [`discount_cashflow`](#discount_cashflow), [`flag`](#flag), [`math_transform`](#math_transform), [`ratio`](#ratio), [`weighted_average`](#weighted_average)
-- **Validación**: [`reconcile`](#reconcile), [`validate`](#validate)
+- **Selection**: [`drop_columns`](#drop_columns), [`filter_rows`](#filter_rows), [`keep_columns`](#keep_columns), [`select_columns`](#select_columns)
+- **Cleaning**: [`clean_all`](#clean_all), [`clean_rows`](#clean_rows), [`drop_duplicates`](#drop_duplicates), [`handle_missing`](#handle_missing), [`normalize_values`](#normalize_values), [`remove_empty_cols`](#remove_empty_cols), [`remove_empty_rows`](#remove_empty_rows), [`replace_values`](#replace_values), [`standardize_values`](#standardize_values), [`transform_text`](#transform_text)
+- **Standardization**: [`cast_types`](#cast_types), [`date_transform`](#date_transform), [`normalize_keys`](#normalize_keys)
+- **Structure**: [`add_row_index`](#add_row_index), [`clean_columns`](#clean_columns), [`normalize_column_names`](#normalize_column_names), [`promote_headers`](#promote_headers), [`remove_n_rows`](#remove_n_rows), [`rename_column`](#rename_column), [`rename_columns`](#rename_columns), [`reorder_columns`](#reorder_columns), [`sort_rows`](#sort_rows), [`standardize_column_names`](#standardize_column_names)
+- **Integration**: [`concat`](#concat), [`join`](#join)
+- **Aggregation**: [`aggregate`](#aggregate), [`value_counts`](#value_counts)
+- **Time series**: [`window`](#window), [`cumulative_flag`](#cumulative_flag), [`date_diff`](#date_diff), [`lag`](#lag), [`lead`](#lead), [`time_window_flag`](#time_window_flag)
+- **Transformation**: [`derive`](#derive), [`one_hot`](#one_hot), [`apply_factor`](#apply_factor), [`bin_values`](#bin_values), [`case_when`](#case_when), [`clip_values`](#clip_values), [`cumulative_sum`](#cumulative_sum), [`discount_cashflow`](#discount_cashflow), [`flag`](#flag), [`math_transform`](#math_transform), [`ratio`](#ratio), [`weighted_average`](#weighted_average)
+- **Validation**: [`reconcile`](#reconcile), [`validate`](#validate)
 
-## Selección
+## Selection
 
 ### drop_columns
 
@@ -33,7 +33,7 @@ operaciones*) y en los pipelines JSON (`{"function": ..., "kwargs": {...}}`).
 
 Drop the specified columns.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `columns`* | columns | — |  |
 
@@ -43,17 +43,17 @@ Drop the specified columns.
 
 Keep (or drop) the observations that satisfy a condition. Missing values never satisfy it.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `where`* | condition | — | Condición: expresión ('edad >= 18 and region in ["N", "S"]') o DSL |
-| `keep` | bool | `true` | True: conservar las filas que cumplen; False: eliminarlas |
+| `where`* | condition | — | Condition: expression ('age >= 18 and region in ["N", "S"]') or DSL |
+| `keep` | bool | `true` | True: keep the rows that satisfy it; False: drop them |
 
 ```python
 broom.filter_rows(where="amount > 0 and status in ['A', 'B']")
 ```
 
 ```bash
-databroom clean datos.csv --step 'filter_rows={"where": "amount > 0 and status in ['A', 'B']"}' -o salida.csv
+databroom clean data.csv --step 'filter_rows={"where": "amount > 0 and status in ['A', 'B']"}' -o out.csv
 ```
 
 ### keep_columns
@@ -62,7 +62,7 @@ databroom clean datos.csv --step 'filter_rows={"where": "amount > 0 and status i
 
 Keep only the specified columns in the provided order.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `columns`* | columns | — |  |
 
@@ -72,22 +72,22 @@ Keep only the specified columns in the provided order.
 
 Select variables by name, type category or name pattern (keep or drop them).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `columns` | columns | `null` | Columnas explícitas (en este orden) |
-| `dtypes` | list | `null` | Categorías de tipo: numeric, integer, float, text, boolean, datetime, category |
-| `pattern` | str | `null` | Expresión regular sobre el nombre de la columna |
-| `mode` | choice (keep, drop) | `"keep"` | keep: conservar solo la selección; drop: eliminarla |
+| `columns` | columns | `null` | Explicit columns (in this order) |
+| `dtypes` | list | `null` | Type categories: numeric, integer, float, text, boolean, datetime, category |
+| `pattern` | str | `null` | Regular expression on the column name |
+| `mode` | choice (keep, drop) | `"keep"` | keep: keep only the selection; drop: remove it |
 
 ```python
 broom.select_columns(dtypes=['numeric'], mode='keep')
 ```
 
 ```bash
-databroom clean datos.csv --step 'select_columns={"dtypes": ["numeric"], "mode": "keep"}' -o salida.csv
+databroom clean data.csv --step 'select_columns={"dtypes": ["numeric"], "mode": "keep"}' -o out.csv
 ```
 
-## Limpieza
+## Cleaning
 
 ### clean_all
 
@@ -101,7 +101,7 @@ Ultimate cleaning function - applies both column and row cleaning with all defau
 
 Comprehensive row cleaning with all operations enabled by default.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `remove_empty` | bool | `true` |  |
 | `clean_text` | bool | `true` |  |
@@ -110,38 +110,38 @@ Comprehensive row cleaning with all operations enabled by default.
 
 ### drop_duplicates
 
-*base · transform* · sensible al orden
+*base · transform* · order-sensitive
 
 Remove repeated observations; the remaining rows keep their original order.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `subset` | columns | `null` | Columnas que definen un duplicado (todas si se omite) |
-| `keep` | choice (first, last, none) | `"first"` | first / last: conservar una aparición; none: eliminar todas las repetidas |
-| `order_by` | columns | `null` | Orden que define la primera / última aparición |
+| `subset` | columns | `null` | Columns that define a duplicate (all if omitted) |
+| `keep` | choice (first, last, none) | `"first"` | first / last: keep one occurrence; none: drop every repeated row |
+| `order_by` | columns | `null` | Order that defines the first / last occurrence |
 
 ```python
 broom.drop_duplicates(subset=['customer_id'], keep='last', order_by=['date'])
 ```
 
 ```bash
-databroom clean datos.csv --step 'drop_duplicates={"subset": ["customer_id"], "keep": "last", "order_by": ["date"]}' -o salida.csv
+databroom clean data.csv --step 'drop_duplicates={"subset": ["customer_id"], "keep": "last", "order_by": ["date"]}' -o out.csv
 ```
 
 ### handle_missing
 
-*base · transform* · sensible al orden
+*base · transform* · order-sensitive
 
 Identify, impute or exclude missing values (null and NaN).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `strategy`* | choice (drop_any, drop_all, value, mean, median, mode, ffill, bfill) | — | drop_any / drop_all: excluir filas; value / mean / median / mode / ffill / bfill: imputar |
-| `columns` | columns | `null` | Columnas a tratar (todas si se omite) |
-| `value` | any | `null` | Valor de reemplazo (strategy='value') |
-| `group_by` | columns | `null` | Calcular mean/median/mode o rellenar dentro de grupos |
-| `order_by` | columns | `null` | Orden para ffill / bfill (el orden de salida no cambia) |
-| `add_indicator` | bool | `false` | Añadir columnas <col>_missing antes de imputar |
+| `strategy`* | choice (drop_any, drop_all, value, mean, median, mode, ffill, bfill) | — | drop_any / drop_all: exclude rows; value / mean / median / mode / ffill / bfill: impute |
+| `columns` | columns | `null` | Columns to treat (all if omitted) |
+| `value` | any | `null` | Replacement value (strategy='value') |
+| `group_by` | columns | `null` | Compute mean/median/mode or fill within groups |
+| `order_by` | columns | `null` | Order for ffill / bfill (the output order does not change) |
+| `add_indicator` | bool | `false` | Add <col>_missing columns before imputing |
 | `indicator_suffix` | str | `"_missing"` |  |
 
 ```python
@@ -149,7 +149,7 @@ broom.handle_missing(strategy='median', columns=['income'], group_by=['segment']
 ```
 
 ```bash
-databroom clean datos.csv --step 'handle_missing={"strategy": "median", "columns": ["income"], "group_by": ["segment"]}' -o salida.csv
+databroom clean data.csv --step 'handle_missing={"strategy": "median", "columns": ["income"], "group_by": ["segment"]}' -o out.csv
 ```
 
 ### normalize_values
@@ -164,7 +164,7 @@ Legacy function - Use clean_rows() instead.
 
 Remove empty columns from a DataFrame based on a threshold of non-null values.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `threshold` | float | `0.9` |  |
 
@@ -174,7 +174,7 @@ Remove empty columns from a DataFrame based on a threshold of non-null values.
 
 Remove rows that are empty based on a threshold of non-null values.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `threshold` | float | `0.9` |  |
 
@@ -184,20 +184,20 @@ Remove rows that are empty based on a threshold of non-null values.
 
 Substitute or recode values (replace / map semantics).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `columns`* | columns | — |  |
-| `mapping`* | any | — | {viejo: nuevo} o lista de pares [[viejo, nuevo], ...] |
-| `match` | choice (exact, substring, regex) | `"exact"` | exact: valores completos; substring / regex: reemplazo dentro del texto |
-| `unmapped` | choice (keep, null, default) | `"keep"` | Valores sin correspondencia: conservar (replace), nulo (map) o 'default' |
+| `mapping`* | any | — | {old: new} or a list of pairs [[old, new], ...] |
+| `match` | choice (exact, substring, regex) | `"exact"` | exact: whole values; substring / regex: replace inside the text |
+| `unmapped` | choice (keep, null, default) | `"keep"` | Unmapped values: keep them (replace), null (map) or 'default' |
 | `default` | any | `null` |  |
 
 ```python
-broom.replace_values(columns=['status'], mapping={'A': 'Activo', 'I': 'Inactivo'}, unmapped='default', default='Otro')
+broom.replace_values(columns=['status'], mapping={'A': 'Active', 'I': 'Inactive'}, unmapped='default', default='Other')
 ```
 
 ```bash
-databroom clean datos.csv --step 'replace_values={"columns": ["status"], "mapping": {"A": "Activo", "I": "Inactivo"}, "unmapped": "default", "default": "Otro"}' -o salida.csv
+databroom clean data.csv --step 'replace_values={"columns": ["status"], "mapping": {"A": "Active", "I": "Inactive"}, "unmapped": "default", "default": "Other"}' -o out.csv
 ```
 
 ### standardize_values
@@ -206,7 +206,7 @@ databroom clean datos.csv --step 'replace_values={"columns": ["status"], "mappin
 
 Legacy function - Use clean_rows() instead. ``columns`` limits the text cleaning to those columns.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `columns` | columns | `null` |  |
 
@@ -216,20 +216,20 @@ Legacy function - Use clean_rows() instead. ``columns`` limits the text cleaning
 
 Normalize text values (trim, case, accents, spaces, replacements, zero padding).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `columns`* | columns | — | Columnas de texto |
-| `steps`* | list | — | Pasos en orden: strip, lstrip, rstrip, lower, upper, remove_accents, collapse_spaces, {'replace': {'pattern', 'repl', 'regex'}}, {'zfill': n} |
+| `columns`* | columns | — | Text columns |
+| `steps`* | list | — | Steps in order: strip, lstrip, rstrip, lower, upper, remove_accents, collapse_spaces, {'replace': {'pattern', 'repl', 'regex'}}, {'zfill': n} |
 
 ```python
 broom.transform_text(columns=['name'], steps=['strip', 'collapse_spaces', 'upper'])
 ```
 
 ```bash
-databroom clean datos.csv --step 'transform_text={"columns": ["name"], "steps": ["strip", "collapse_spaces", "upper"]}' -o salida.csv
+databroom clean data.csv --step 'transform_text={"columns": ["name"], "steps": ["strip", "collapse_spaces", "upper"]}' -o out.csv
 ```
 
-## Estandarización
+## Standardization
 
 ### cast_types
 
@@ -237,18 +237,18 @@ databroom clean datos.csv --step 'transform_text={"columns": ["name"], "steps": 
 
 Convert columns to int, float, str, bool, date, datetime or category.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `types`* | mapping | — | {columna: tipo}; tipos: int, float, str, bool, date, datetime, category |
-| `errors` | choice (raise, coerce) | `"raise"` | raise: error si algún valor no se puede convertir; coerce: convertirlo en faltante |
-| `formats` | mapping | `null` | {columna: formato strftime} para textos con fechas (por defecto ISO 8601) |
+| `types`* | mapping | — | {column: type}; types: int, float, str, bool, date, datetime, category |
+| `errors` | choice (raise, coerce) | `"raise"` | raise: error if any value cannot be converted; coerce: turn it into a missing value |
+| `formats` | mapping | `null` | {column: strftime format} for dates stored as text (ISO 8601 by default) |
 
 ```python
 broom.cast_types(types={'amount': 'float', 'date': 'date'}, errors='coerce')
 ```
 
 ```bash
-databroom clean datos.csv --step 'cast_types={"types": {"amount": "float", "date": "date"}, "errors": "coerce"}' -o salida.csv
+databroom clean data.csv --step 'cast_types={"types": {"amount": "float", "date": "date"}, "errors": "coerce"}' -o out.csv
 ```
 
 ### date_transform
@@ -257,25 +257,25 @@ databroom clean datos.csv --step 'cast_types={"types": {"amount": "float", "date
 
 Date and period transformations: components, text format, month end/start, shifts, differences
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `column`* | column | — |  |
 | `operation`* | choice (part, format, month_end, month_start, add, diff) | — |  |
 | `part` | choice (year, month, day, quarter) | `null` |  |
-| `fmt` | str | `null` | Formato strftime para operation='format' (%Y %m %d %H %M %S %y %b %B) |
-| `n` | int | `null` | Cantidad para operation='add' (puede ser negativa) |
+| `fmt` | str | `null` | strftime format for operation='format' (%Y %m %d %H %M %S %y %b %B) |
+| `n` | int | `null` | Amount for operation='add' (may be negative) |
 | `unit` | choice (days, weeks, months, years) | `"days"` |  |
-| `other` | column | `null` | Fecha final para operation='diff' |
-| `alias` | new_column | `null` | Columna resultado (por defecto reemplaza la columna; part crea <col>_<part>) |
+| `other` | column | `null` | End date for operation='diff' |
+| `alias` | new_column | `null` | Result column (replaces the column by default; part creates <col>_<part>) |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.date_transform(column='date', operation='month_end', alias='period_end')
 ```
 
 ```bash
-databroom clean datos.csv --step 'date_transform={"column": "date", "operation": "month_end", "alias": "period_end"}' -o salida.csv
+databroom clean data.csv --step 'date_transform={"column": "date", "operation": "month_end", "alias": "period_end"}' -o out.csv
 ```
 
 ### normalize_keys
@@ -284,35 +284,35 @@ databroom clean datos.csv --step 'date_transform={"column": "date", "operation":
 
 Homologate identifiers: text type, trimmed, same case, without accents / separators, zero padded
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `columns`* | columns | — |  |
 | `case` | choice (upper, lower, keep) | `"upper"` |  |
 | `strip` | bool | `true` |  |
 | `remove_accents` | bool | `true` |  |
-| `remove` | str | `null` | Regex de caracteres a eliminar, p. ej. '[^A-Za-z0-9]' |
-| `zfill` | int | `null` | Rellenar con ceros a la izquierda hasta n caracteres |
-| `to_text` | bool | `true` | Convertir primero a texto (p. ej. llaves numéricas) |
+| `remove` | str | `null` | Regex of characters to remove, e.g. '[^A-Za-z0-9]' |
+| `zfill` | int | `null` | Left-pad with zeros up to n characters |
+| `to_text` | bool | `true` | Convert to text first (e.g. numeric keys) |
 
-Se expande en: `cast_types`, `transform_text`.
+Expands into: `cast_types`, `transform_text`.
 
 ```python
 broom.normalize_keys(columns=['customer_id'], remove='[^A-Za-z0-9]', zfill=10)
 ```
 
 ```bash
-databroom clean datos.csv --step 'normalize_keys={"columns": ["customer_id"], "remove": "[^A-Za-z0-9]", "zfill": 10}' -o salida.csv
+databroom clean data.csv --step 'normalize_keys={"columns": ["customer_id"], "remove": "[^A-Za-z0-9]", "zfill": 10}' -o out.csv
 ```
 
-## Estructuración
+## Structure
 
 ### add_row_index
 
-*base · transform* · sensible al orden
+*base · transform* · order-sensitive
 
 Add a sequential row number as the first column (the reset_index equivalent).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `name` | new_column | `"row_id"` |  |
 | `offset` | int | `0` |  |
@@ -322,7 +322,7 @@ broom.add_row_index(name='row_id', offset=1)
 ```
 
 ```bash
-databroom clean datos.csv --step 'add_row_index={"name": "row_id", "offset": 1}' -o salida.csv
+databroom clean data.csv --step 'add_row_index={"name": "row_id", "offset": 1}' -o out.csv
 ```
 
 ### clean_columns
@@ -331,7 +331,7 @@ databroom clean datos.csv --step 'add_row_index={"name": "row_id", "offset": 1}'
 
 Comprehensive column cleaning with all operations enabled by default.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `remove_empty` | bool | `true` |  |
 | `empty_threshold` | float | `0.9` |  |
@@ -350,7 +350,7 @@ Legacy function - Use clean_columns() instead.
 
 Promote a specific row to become the column headers.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `row_index` | int | `0` |  |
 | `drop_promoted_row` | bool | `true` |  |
@@ -361,7 +361,7 @@ Promote a specific row to become the column headers.
 
 Remove the first or last n rows.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `n`* | int | — |  |
 | `last` | bool | `false` |  |
@@ -372,7 +372,7 @@ Remove the first or last n rows.
 
 Rename a column while validating the existing and target names.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `old`* | str | — |  |
 | `new`* | str | — |  |
@@ -383,16 +383,16 @@ Rename a column while validating the existing and target names.
 
 Rename several variables at once (the resulting names must be unique).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `mapping`* | mapping | — | {nombre_actual: nombre_nuevo} |
+| `mapping`* | mapping | — | {current_name: new_name} |
 
 ```python
 broom.rename_columns(mapping={'Cust ID': 'customer_id', 'Amt': 'amount'})
 ```
 
 ```bash
-databroom clean datos.csv --step 'rename_columns={"mapping": {"Cust ID": "customer_id", "Amt": "amount"}}' -o salida.csv
+databroom clean data.csv --step 'rename_columns={"mapping": {"Cust ID": "customer_id", "Amt": "amount"}}' -o out.csv
 ```
 
 ### reorder_columns
@@ -401,7 +401,7 @@ databroom clean datos.csv --step 'rename_columns={"mapping": {"Cust ID": "custom
 
 Reorder columns, keeping unspecified columns appended in their original order.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `columns`* | columns | — |  |
 
@@ -411,10 +411,10 @@ Reorder columns, keeping unspecified columns appended in their original order.
 
 Sort observations (stable: ties keep their previous order).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `by`* | columns | — | Columnas de ordenamiento, en orden de prioridad |
-| `descending` | any | `false` | true/false o una lista por columna |
+| `by`* | columns | — | Sort columns, in priority order |
+| `descending` | any | `false` | true/false or one value per column |
 | `nulls_last` | bool | `true` |  |
 
 ```python
@@ -422,7 +422,7 @@ broom.sort_rows(by=['customer_id', 'date'], descending=[False, True])
 ```
 
 ```bash
-databroom clean datos.csv --step 'sort_rows={"by": ["customer_id", "date"], "descending": [false, true]}' -o salida.csv
+databroom clean data.csv --step 'sort_rows={"by": ["customer_id", "date"], "descending": [false, true]}' -o out.csv
 ```
 
 ### standardize_column_names
@@ -431,7 +431,7 @@ databroom clean datos.csv --step 'sort_rows={"by": ["customer_id", "date"], "des
 
 Legacy function - Use clean_columns() instead.
 
-## Integración
+## Integration
 
 ### concat
 
@@ -439,19 +439,19 @@ Legacy function - Use clean_columns() instead.
 
 Stack datasets vertically (rows) or horizontally (columns).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `others`* | datasets | — | Alias de los datasets a unir, en orden |
+| `others`* | datasets | — | Aliases of the datasets to stack, in order |
 | `how` | choice (vertical, horizontal) | `"vertical"` |  |
-| `align` | choice (strict, union) | `"strict"` | strict: mismas columnas; union: columnas faltantes como valores faltantes |
-| `source_column` | new_column | `null` | Columna con el origen de cada fila ('main' o el alias) |
+| `align` | choice (strict, union) | `"strict"` | strict: same columns; union: missing columns become missing values |
+| `source_column` | new_column | `null` | Column with the origin of each row ('main' or the alias) |
 
 ```python
 broom.concat(others=['sales_2024'], align='union', source_column='source')
 ```
 
 ```bash
-databroom clean datos.csv --step 'concat={"others": ["sales_2024"], "align": "union", "source_column": "source"}' -o salida.csv
+databroom clean data.csv --step 'concat={"others": ["sales_2024"], "align": "union", "source_column": "source"}' -o out.csv
 ```
 
 ### join
@@ -460,27 +460,27 @@ databroom clean datos.csv --step 'concat={"others": ["sales_2024"], "align": "un
 
 Join with another dataset by keys (missing keys never match); cross join = cartesian product.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `other`* | dataset | — | Alias del dataset con el que se cruza |
-| `on` | columns | `null` | Llaves con el mismo nombre en ambos |
-| `left_on` | columns | `null` | Llaves del dataset actual |
-| `right_on` | columns | `null` | Llaves del otro dataset |
-| `how` | choice (inner, left, right, outer, cross, semi, anti) | `"left"` | inner, left, right, outer, cross (producto cartesiano), semi, anti |
-| `validate` | choice (1:1, 1:m, m:1, m:m) | `"m:m"` | Cardinalidad esperada: 1:1, 1:m, m:1 o m:m (error si no se cumple) |
-| `suffix` | str | `"_right"` | Sufijo para columnas repetidas del otro dataset |
-| `max_rows` | int | `10000000` | Aborta si el resultado superaría estas filas (protege de cruces explosivos) |
-| `indicator` | new_column | `null` | Columna con both / left_only / right_only |
+| `other`* | dataset | — | Alias of the dataset to join with |
+| `on` | columns | `null` | Keys with the same name in both |
+| `left_on` | columns | `null` | Keys of the current dataset |
+| `right_on` | columns | `null` | Keys of the other dataset |
+| `how` | choice (inner, left, right, outer, cross, semi, anti) | `"left"` | inner, left, right, outer, cross (Cartesian product), semi, anti |
+| `validate` | choice (1:1, 1:m, m:1, m:m) | `"m:m"` | Expected cardinality: 1:1, 1:m, m:1 or m:m (error if not met) |
+| `suffix` | str | `"_right"` | Suffix for repeated columns of the other dataset |
+| `max_rows` | int | `10000000` | Abort if the result would exceed this many rows (protects against exploding joins) |
+| `indicator` | new_column | `null` | Column with both / left_only / right_only |
 
 ```python
 broom.join(other='clients', on=['client_id'], how='left', validate='m:1')
 ```
 
 ```bash
-databroom clean datos.csv --step 'join={"other": "clients", "on": ["client_id"], "how": "left", "validate": "m:1"}' -o salida.csv
+databroom clean data.csv --step 'join={"other": "clients", "on": ["client_id"], "how": "left", "validate": "m:1"}' -o out.csv
 ```
 
-## Agregación
+## Aggregation
 
 ### aggregate
 
@@ -488,11 +488,11 @@ databroom clean datos.csv --step 'join={"other": "clients", "on": ["client_id"],
 
 Group observations and compute aggregated statistics (one row per group, first-appearance order).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `aggs`* | list | — | [{'column', 'func', 'alias', 'weight'}]; func: count, size, nunique, sum, mean, median, min, max, std, var, first, last, n_null, pct_null, pct_rows, weighted_mean |
-| `group_by` | columns | `null` | Variables de agrupación (sin ellas: una sola fila) |
-| `sort_by` | list | `null` | Ordenar el resultado por estas columnas de salida |
+| `group_by` | columns | `null` | Grouping variables (without them: a single row) |
+| `sort_by` | list | `null` | Sort the result by these output columns |
 | `descending` | bool | `false` |  |
 | `output` | str | `null` | Store the result as a named dataset and keep the current data unchanged |
 
@@ -501,7 +501,7 @@ broom.aggregate(group_by=['segment'], aggs=[{'column': 'balance', 'func': 'sum'}
 ```
 
 ```bash
-databroom clean datos.csv --step 'aggregate={"group_by": ["segment"], "aggs": [{"column": "balance", "func": "sum"}, {"column": "client_id", "func": "nunique"}, {"column": "pd", "func": "weighted_mean", "weight": "balance"}]}' -o salida.csv
+databroom clean data.csv --step 'aggregate={"group_by": ["segment"], "aggs": [{"column": "balance", "func": "sum"}, {"column": "client_id", "func": "nunique"}, {"column": "pd", "func": "weighted_mean", "weight": "balance"}]}' -o out.csv
 ```
 
 ### value_counts
@@ -510,78 +510,78 @@ databroom clean datos.csv --step 'aggregate={"group_by": ["segment"], "aggs": [{
 
 Frequencies of the values (or combinations) of columns, optionally as percentages
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `columns`* | columns | — |  |
-| `normalize` | bool | `false` | Añadir la columna 'percent' |
-| `sort` | bool | `true` | Ordenar de mayor a menor frecuencia |
+| `normalize` | bool | `false` | Add the 'percent' column |
+| `sort` | bool | `true` | Sort from most to least frequent |
 | `count_name` | new_column | `"count"` |  |
 | `output` | str | `null` | Store the result as a named dataset and keep the current data unchanged |
 
-Se expande en: `aggregate`.
+Expands into: `aggregate`.
 
 ```python
 broom.value_counts(columns=['segment'], normalize=True, output='segment_freq')
 ```
 
 ```bash
-databroom clean datos.csv --step 'value_counts={"columns": ["segment"], "normalize": true, "output": "segment_freq"}' -o salida.csv
+databroom clean data.csv --step 'value_counts={"columns": ["segment"], "normalize": true, "output": "segment_freq"}' -o out.csv
 ```
 
-## Series temporales
+## Time series
 
 ### window
 
-*base · transform* · sensible al orden
+*base · transform* · order-sensitive
 
 Values computed within groups keeping every row: group statistics, lags/leads, cumulative and rolling.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `column`* | column | — |  |
-| `func`* | choice (sum, mean, median, min, max, std, var, count, size, nunique, weighted_mean, shift, diff, pct_change, cumsum, cummax, cummin, cumcount, rank, rolling_sum, rolling_mean, rolling_min, rolling_max) | — | Estadístico por grupo (sum, mean, ... conservando filas) o función ordenada (shift, diff, pct_change, cumsum, cummax, cummin, cumcount, rank, rolling_*) |
+| `func`* | choice (sum, mean, median, min, max, std, var, count, size, nunique, weighted_mean, shift, diff, pct_change, cumsum, cummax, cummin, cumcount, rank, rolling_sum, rolling_mean, rolling_min, rolling_max) | — | Group statistic (sum, mean, ... keeping every row) or ordered function (shift, diff, pct_change, cumsum, cummax, cummin, cumcount, rank, rolling_*) |
 | `alias` | new_column | `null` |  |
 | `group_by` | columns | `null` |  |
-| `order_by` | columns | `null` | Orden dentro de cada grupo (estable, nulos al final) |
-| `periods` | int | `1` | Desplazamiento para shift / diff / pct_change (negativo = adelanto) |
-| `size` | int | `null` | Tamaño de la ventana para rolling_* (filas) |
-| `min_periods` | int | `null` | Observaciones mínimas en la ventana |
-| `direction` | choice (backward, forward) | `"backward"` | backward: hacia atrás (pasado); forward: hacia adelante (futuro) |
+| `order_by` | columns | `null` | Order within each group (stable, nulls last) |
+| `periods` | int | `1` | Offset for shift / diff / pct_change (negative = lead) |
+| `size` | int | `null` | Window size for rolling_* (rows) |
+| `min_periods` | int | `null` | Minimum observations in the window |
+| `direction` | choice (backward, forward) | `"backward"` | backward: looking back (past); forward: looking ahead (future) |
 | `rank_method` | choice (min, max, dense, first, average) | `"min"` |  |
-| `descending` | bool | `false` | Orden descendente para rank |
-| `weight` | column | `null` | Ponderador para weighted_mean |
+| `descending` | bool | `false` | Descending order for rank |
+| `weight` | column | `null` | Weight for weighted_mean |
 
 ```python
 broom.window(column='balance', func='shift', group_by=['account'], order_by=['month'], alias='prev')
 ```
 
 ```bash
-databroom clean datos.csv --step 'window={"column": "balance", "func": "shift", "group_by": ["account"], "order_by": ["month"], "alias": "prev"}' -o salida.csv
+databroom clean data.csv --step 'window={"column": "balance", "func": "shift", "group_by": ["account"], "order_by": ["month"], "alias": "prev"}' -o out.csv
 ```
 
 ### cumulative_flag
 
-*preset · transform* · sensible al orden
+*preset · transform* · order-sensitive
 
 Cumulative indicator: 1 once a condition has happened (or will happen) within a horizon
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `where`* | condition | — |  |
 | `alias`* | new_column | — |  |
 | `group_by` | columns | `null` |  |
 | `order_by` | columns | `null` |  |
-| `direction` | choice (backward, forward) | `"backward"` | backward: ya ocurrió hasta esta fila; forward: ocurrirá desde esta fila |
-| `size` | int | `null` | Horizonte en filas (sin límite si se omite) |
+| `direction` | choice (backward, forward) | `"backward"` | backward: already happened up to this row; forward: will happen from this row on |
+| `size` | int | `null` | Horizon in rows (unbounded if omitted) |
 
-Se expande en: `derive`, `window`, `select_columns`.
+Expands into: `derive`, `window`, `select_columns`.
 
 ```python
 broom.cumulative_flag(where='days_past_due >= 90', alias='bad_next_12', group_by=['account'], order_by=['month'], direction='forward', size=12)
 ```
 
 ```bash
-databroom clean datos.csv --step 'cumulative_flag={"where": "days_past_due >= 90", "alias": "bad_next_12", "group_by": ["account"], "order_by": ["month"], "direction": "forward", "size": 12}' -o salida.csv
+databroom clean data.csv --step 'cumulative_flag={"where": "days_past_due >= 90", "alias": "bad_next_12", "group_by": ["account"], "order_by": ["month"], "direction": "forward", "size": 12}' -o out.csv
 ```
 
 ### date_diff
@@ -590,30 +590,30 @@ databroom clean datos.csv --step 'cumulative_flag={"where": "days_past_due >= 90
 
 Time elapsed between two dates in days, weeks, calendar months or years
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `start`* | column | — |  |
 | `end`* | column | — |  |
 | `alias`* | new_column | — |  |
 | `unit` | choice (days, weeks, months, years) | `"days"` |  |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.date_diff(start='open_date', end='default_date', alias='months_to_default', unit='months')
 ```
 
 ```bash
-databroom clean datos.csv --step 'date_diff={"start": "open_date", "end": "default_date", "alias": "months_to_default", "unit": "months"}' -o salida.csv
+databroom clean data.csv --step 'date_diff={"start": "open_date", "end": "default_date", "alias": "months_to_default", "unit": "months"}' -o out.csv
 ```
 
 ### lag
 
-*preset · transform* · sensible al orden
+*preset · transform* · order-sensitive
 
 Previous value (lag) within groups following an order
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `column`* | column | — |  |
 | `periods` | int | `1` |  |
@@ -621,23 +621,23 @@ Previous value (lag) within groups following an order
 | `order_by` | columns | `null` |  |
 | `alias` | new_column | `null` |  |
 
-Se expande en: `window`.
+Expands into: `window`.
 
 ```python
 broom.lag(column='balance', group_by=['account'], order_by=['month'])
 ```
 
 ```bash
-databroom clean datos.csv --step 'lag={"column": "balance", "group_by": ["account"], "order_by": ["month"]}' -o salida.csv
+databroom clean data.csv --step 'lag={"column": "balance", "group_by": ["account"], "order_by": ["month"]}' -o out.csv
 ```
 
 ### lead
 
-*preset · transform* · sensible al orden
+*preset · transform* · order-sensitive
 
 Next value (lead) within groups following an order
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `column`* | column | — |  |
 | `periods` | int | `1` |  |
@@ -645,14 +645,14 @@ Next value (lead) within groups following an order
 | `order_by` | columns | `null` |  |
 | `alias` | new_column | `null` |  |
 
-Se expande en: `window`.
+Expands into: `window`.
 
 ```python
 broom.lead(column='status', group_by=['account'], order_by=['month'], periods=12)
 ```
 
 ```bash
-databroom clean datos.csv --step 'lead={"column": "status", "group_by": ["account"], "order_by": ["month"], "periods": 12}' -o salida.csv
+databroom clean data.csv --step 'lead={"column": "status", "group_by": ["account"], "order_by": ["month"], "periods": 12}' -o out.csv
 ```
 
 ### time_window_flag
@@ -661,27 +661,27 @@ databroom clean datos.csv --step 'lead={"column": "status", "group_by": ["accoun
 
 Flag observations whose date falls inside a horizon relative to a reference date
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `date`* | column | — | Fecha del evento |
-| `reference`* | column | — | Fecha de referencia (p. ej. fecha de observación) |
+| `date`* | column | — | Event date |
+| `reference`* | column | — | Reference date (e.g. observation date) |
 | `alias`* | new_column | — |  |
-| `start` | int | `0` | Inicio del horizonte respecto a la referencia |
-| `end` | int | `12` | Fin del horizonte respecto a la referencia |
+| `start` | int | `0` | Start of the horizon relative to the reference |
+| `end` | int | `12` | End of the horizon relative to the reference |
 | `unit` | choice (days, weeks, months) | `"months"` |  |
-| `closed` | choice (both, left, right, neither) | `"right"` | Extremos incluidos; por defecto (inicio, fin] |
+| `closed` | choice (both, left, right, neither) | `"right"` | Included endpoints; (start, end] by default |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.time_window_flag(date='default_date', reference='obs_date', start=0, end=12, alias='default_12m')
 ```
 
 ```bash
-databroom clean datos.csv --step 'time_window_flag={"date": "default_date", "reference": "obs_date", "start": 0, "end": 12, "alias": "default_12m"}' -o salida.csv
+databroom clean data.csv --step 'time_window_flag={"date": "default_date", "reference": "obs_date", "start": 0, "end": 12, "alias": "default_12m"}' -o out.csv
 ```
 
-## Transformación
+## Transformation
 
 ### derive
 
@@ -689,17 +689,17 @@ databroom clean datos.csv --step 'time_window_flag={"date": "default_date", "ref
 
 Create or replace variables from expressions (arithmetic, math, dates, text, conditions).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `expressions`* | mapping | — | {columna: expresión}; cada expresión puede usar las columnas creadas antes |
-| `zero_division` | choice (null, inf, error) | `"null"` | División por cero: null (faltante), inf (IEEE) o error |
+| `expressions`* | mapping | — | {column: expression}; each expression may use the columns created before it |
+| `zero_division` | choice (null, inf, error) | `"null"` | Division by zero: null (missing), inf (IEEE) or error |
 
 ```python
 broom.derive(expressions={'margin': '(revenue - cost) / revenue', 'big': 'revenue > 1000'})
 ```
 
 ```bash
-databroom clean datos.csv --step 'derive={"expressions": {"margin": "(revenue - cost) / revenue", "big": "revenue > 1000"}}' -o salida.csv
+databroom clean data.csv --step 'derive={"expressions": {"margin": "(revenue - cost) / revenue", "big": "revenue > 1000"}}' -o out.csv
 ```
 
 ### one_hot
@@ -708,10 +708,10 @@ databroom clean datos.csv --step 'derive={"expressions": {"margin": "(revenue - 
 
 Indicator (dummy) variables: one 0/1 column per category (sorted); the source column is dropped.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `columns`* | columns | — |  |
-| `prefix` | any | `null` | Prefijo (texto o {columna: prefijo}); por defecto el nombre |
+| `prefix` | any | `null` | Prefix (text or {column: prefix}); the column name by default |
 | `separator` | str | `"_"` |  |
 | `drop_first` | bool | `false` |  |
 | `dtype` | choice (int, bool) | `"int"` |  |
@@ -721,7 +721,7 @@ broom.one_hot(columns=['segment'], prefix='seg')
 ```
 
 ```bash
-databroom clean datos.csv --step 'one_hot={"columns": ["segment"], "prefix": "seg"}' -o salida.csv
+databroom clean data.csv --step 'one_hot={"columns": ["segment"], "prefix": "seg"}' -o out.csv
 ```
 
 ### apply_factor
@@ -730,21 +730,21 @@ databroom clean datos.csv --step 'one_hot={"columns": ["segment"], "prefix": "se
 
 Adjustment factors: multiply (or divide) a magnitude by a coefficient or a factor column
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `column`* | column | — |  |
-| `factor`* | any | — | Número o nombre de la columna con el factor |
+| `factor`* | any | — | Number or name of the column with the factor |
 | `alias` | new_column | `null` |  |
 | `operation` | choice (multiply, divide) | `"multiply"` |  |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.apply_factor(column='exposure', factor='ccf', alias='ead')
 ```
 
 ```bash
-databroom clean datos.csv --step 'apply_factor={"column": "exposure", "factor": "ccf", "alias": "ead"}' -o salida.csv
+databroom clean data.csv --step 'apply_factor={"column": "exposure", "factor": "ccf", "alias": "ead"}' -o out.csv
 ```
 
 ### bin_values
@@ -753,23 +753,23 @@ databroom clean datos.csv --step 'apply_factor={"column": "exposure", "factor": 
 
 Classify a numeric variable into intervals (pd.cut); values outside the edges are missing
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `column`* | column | — |  |
-| `edges`* | list | — | Límites crecientes, p. ej. [0, 30, 60, 90] |
+| `edges`* | list | — | Increasing edges, e.g. [0, 30, 60, 90] |
 | `labels` | list | `null` |  |
 | `alias` | new_column | `null` |  |
-| `right` | bool | `true` | Intervalos cerrados por la derecha (a, b] |
+| `right` | bool | `true` | Right-closed intervals (a, b] |
 | `include_lowest` | bool | `true` |  |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.bin_values(column='days_past_due', edges=[0, 30, 60, 90, 9999], labels=['0-30', '31-60', '61-90', '90+'])
 ```
 
 ```bash
-databroom clean datos.csv --step 'bin_values={"column": "days_past_due", "edges": [0, 30, 60, 90, 9999], "labels": ["0-30", "31-60", "61-90", "90+"]}' -o salida.csv
+databroom clean data.csv --step 'bin_values={"column": "days_past_due", "edges": [0, 30, 60, 90, 9999], "labels": ["0-30", "31-60", "61-90", "90+"]}' -o out.csv
 ```
 
 ### case_when
@@ -778,20 +778,20 @@ databroom clean datos.csv --step 'bin_values={"column": "days_past_due", "edges"
 
 Conditional classification: first matching rule wins (np.select / CASE WHEN)
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `alias`* | new_column | — |  |
-| `rules`* | list | — | [{'when': condición, 'then': valor \| {'column': c} \| {'expr': e}}, ...] |
-| `default` | any | `null` | Valor si ninguna regla se cumple (faltante si se omite) |
+| `rules`* | list | — | [{'when': condition, 'then': value \| {'column': c} \| {'expr': e}}, ...] |
+| `default` | any | `null` | Value when no rule matches (missing if omitted) |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.case_when(alias='risk', rules=[{'when': 'score < 500', 'then': 'high'}, {'when': 'score < 700', 'then': 'medium'}], default='low')
 ```
 
 ```bash
-databroom clean datos.csv --step 'case_when={"alias": "risk", "rules": [{"when": "score < 500", "then": "high"}, {"when": "score < 700", "then": "medium"}], "default": "low"}' -o salida.csv
+databroom clean data.csv --step 'case_when={"alias": "risk", "rules": [{"when": "score < 500", "then": "high"}, {"when": "score < 700", "then": "medium"}], "default": "low"}' -o out.csv
 ```
 
 ### clip_values
@@ -800,30 +800,30 @@ databroom clean datos.csv --step 'case_when={"alias": "risk", "rules": [{"when":
 
 Limits and restrictions: cap values to [lower, upper]
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `column`* | column | — |  |
-| `lower` | any | `null` | Número o columna (sin límite si se omite) |
-| `upper` | any | `null` | Número o columna (sin límite si se omite) |
+| `lower` | any | `null` | Number or column (no limit if omitted) |
+| `upper` | any | `null` | Number or column (no limit if omitted) |
 | `alias` | new_column | `null` |  |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.clip_values(column='pd', lower=0.0003, upper=1.0)
 ```
 
 ```bash
-databroom clean datos.csv --step 'clip_values={"column": "pd", "lower": 0.0003, "upper": 1.0}' -o salida.csv
+databroom clean data.csv --step 'clip_values={"column": "pd", "lower": 0.0003, "upper": 1.0}' -o out.csv
 ```
 
 ### cumulative_sum
 
-*preset · transform* · sensible al orden
+*preset · transform* · order-sensitive
 
 Accumulate magnitudes (running total) within groups
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `column`* | column | — |  |
 | `group_by` | columns | `null` |  |
@@ -831,14 +831,14 @@ Accumulate magnitudes (running total) within groups
 | `alias` | new_column | `null` |  |
 | `direction` | choice (backward, forward) | `"backward"` |  |
 
-Se expande en: `window`.
+Expands into: `window`.
 
 ```python
 broom.cumulative_sum(column='payment', group_by=['loan'], order_by=['date'])
 ```
 
 ```bash
-databroom clean datos.csv --step 'cumulative_sum={"column": "payment", "group_by": ["loan"], "order_by": ["date"]}' -o salida.csv
+databroom clean data.csv --step 'cumulative_sum={"column": "payment", "group_by": ["loan"], "order_by": ["date"]}' -o out.csv
 ```
 
 ### discount_cashflow
@@ -847,22 +847,22 @@ databroom clean datos.csv --step 'cumulative_sum={"column": "payment", "group_by
 
 Present value of future flows: amount / (1 + rate) ** periods (or continuous exp(-rate * t))
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `amount`* | any | — | Columna o número |
-| `rate`* | any | — | Tasa por periodo: columna o número (0.05 = 5 %) |
-| `periods`* | any | — | Número de periodos: columna o número |
+| `amount`* | any | — | Column or number |
+| `rate`* | any | — | Rate per period: column or number (0.05 = 5 %) |
+| `periods`* | any | — | Number of periods: column or number |
 | `alias`* | new_column | — |  |
 | `method` | choice (periodic, continuous) | `"periodic"` |  |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.discount_cashflow(amount='recovery', rate=0.12, periods='years_to_recovery', alias='pv_recovery')
 ```
 
 ```bash
-databroom clean datos.csv --step 'discount_cashflow={"amount": "recovery", "rate": 0.12, "periods": "years_to_recovery", "alias": "pv_recovery"}' -o salida.csv
+databroom clean data.csv --step 'discount_cashflow={"amount": "recovery", "rate": 0.12, "periods": "years_to_recovery", "alias": "pv_recovery"}' -o out.csv
 ```
 
 ### flag
@@ -871,21 +871,21 @@ databroom clean datos.csv --step 'discount_cashflow={"amount": "recovery", "rate
 
 Indicator variable: 1 when the condition holds, 0 otherwise
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `where`* | condition | — |  |
 | `alias`* | new_column | — |  |
 | `true_value` | any | `1` |  |
 | `false_value` | any | `0` |  |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.flag(where='days_past_due >= 90', alias='default_flag')
 ```
 
 ```bash
-databroom clean datos.csv --step 'flag={"where": "days_past_due >= 90", "alias": "default_flag"}' -o salida.csv
+databroom clean data.csv --step 'flag={"where": "days_past_due >= 90", "alias": "default_flag"}' -o out.csv
 ```
 
 ### math_transform
@@ -894,22 +894,22 @@ databroom clean datos.csv --step 'flag={"where": "days_past_due >= 90", "alias":
 
 Mathematical functions: ceil, floor, round, abs, sqrt, log, log10, exp, power
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `column`* | column | — |  |
 | `function`* | choice (ceil, floor, round, abs, sqrt, log, log10, exp, power) | — |  |
 | `alias` | new_column | `null` |  |
-| `digits` | int | `0` | Decimales para round |
-| `exponent` | float | `null` | Exponente para power |
+| `digits` | int | `0` | Decimals for round |
+| `exponent` | float | `null` | Exponent for power |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.math_transform(column='months', function='ceil', alias='months_up')
 ```
 
 ```bash
-databroom clean datos.csv --step 'math_transform={"column": "months", "function": "ceil", "alias": "months_up"}' -o salida.csv
+databroom clean data.csv --step 'math_transform={"column": "months", "function": "ceil", "alias": "months_up"}' -o out.csv
 ```
 
 ### ratio
@@ -918,22 +918,22 @@ databroom clean datos.csv --step 'math_transform={"column": "months", "function"
 
 Ratios, rates and proportions: numerator / denominator * scale (zero divisor -> missing)
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `numerator`* | any | — | Columna (texto) o número |
-| `denominator`* | any | — | Columna (texto) o número |
+| `numerator`* | any | — | Column (text) or number |
+| `denominator`* | any | — | Column (text) or number |
 | `alias`* | new_column | — |  |
-| `scale` | float | `1.0` | Multiplicador, p. ej. 100 para porcentajes |
+| `scale` | float | `1.0` | Multiplier, e.g. 100 for percentages |
 | `zero_division` | choice (null, inf, error) | `"null"` |  |
 
-Se expande en: `derive`.
+Expands into: `derive`.
 
 ```python
 broom.ratio(numerator='defaults', denominator='accounts', alias='default_rate', scale=100)
 ```
 
 ```bash
-databroom clean datos.csv --step 'ratio={"numerator": "defaults", "denominator": "accounts", "alias": "default_rate", "scale": 100}' -o salida.csv
+databroom clean data.csv --step 'ratio={"numerator": "defaults", "denominator": "accounts", "alias": "default_rate", "scale": 100}' -o out.csv
 ```
 
 ### weighted_average
@@ -942,26 +942,26 @@ databroom clean datos.csv --step 'ratio={"numerator": "defaults", "denominator":
 
 Weighted average sum(x * w) / sum(w), per group or kept on every row
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
 | `value`* | column | — |  |
 | `weight`* | column | — |  |
 | `group_by` | columns | `null` |  |
 | `alias` | new_column | `null` |  |
-| `keep_rows` | bool | `false` | True: conservar la granularidad (transform) |
+| `keep_rows` | bool | `false` | True: keep the granularity (transform) |
 | `output` | str | `null` | Store the result as a named dataset and keep the current data unchanged |
 
-Se expande en: `aggregate`.
+Expands into: `aggregate`.
 
 ```python
 broom.weighted_average(value='rate', weight='balance', group_by=['portfolio'])
 ```
 
 ```bash
-databroom clean datos.csv --step 'weighted_average={"value": "rate", "weight": "balance", "group_by": ["portfolio"]}' -o salida.csv
+databroom clean data.csv --step 'weighted_average={"value": "rate", "weight": "balance", "group_by": ["portfolio"]}' -o out.csv
 ```
 
-## Validación
+## Validation
 
 ### reconcile
 
@@ -969,14 +969,14 @@ databroom clean datos.csv --step 'weighted_average={"value": "rate", "weight": "
 
 Reconcile records with another source by keys: presence on each side and value differences.
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `other`* | dataset | — | Dataset con el que se concilia |
-| `keys`* | columns | — | Llaves (mismos nombres en ambos, salvo right_keys) |
-| `right_keys` | columns | `null` | Llaves del otro dataset si difieren |
-| `compare` | columns | `null` | Columnas a comparar (por defecto, las comunes) |
-| `tolerance` | float | `0.0` | Diferencia absoluta tolerada (numéricas) |
-| `relative` | bool | `false` | Tolerancia relativa al valor del otro dataset |
+| `other`* | dataset | — | Dataset to reconcile with |
+| `keys`* | columns | — | Keys (same names in both, unless right_keys) |
+| `right_keys` | columns | `null` | Keys of the other dataset if they differ |
+| `compare` | columns | `null` | Columns to compare (the common ones by default) |
+| `tolerance` | float | `0.0` | Tolerated absolute difference (numeric) |
+| `relative` | bool | `false` | Tolerance relative to the other dataset's value |
 | `mode` | choice (detail, mismatches, summary) | `"detail"` |  |
 | `output` | str | `null` | Store the result as a named dataset and keep the current data unchanged |
 
@@ -985,7 +985,7 @@ broom.reconcile(other='system_b', keys=['account'], compare=['balance'], toleran
 ```
 
 ```bash
-databroom clean datos.csv --step 'reconcile={"other": "system_b", "keys": ["account"], "compare": ["balance"], "tolerance": 0.01, "mode": "summary", "output": "reconciliation"}' -o salida.csv
+databroom clean data.csv --step 'reconcile={"other": "system_b", "keys": ["account"], "compare": ["balance"], "tolerance": 0.01, "mode": "summary", "output": "reconciliation"}' -o out.csv
 ```
 
 ### validate
@@ -994,12 +994,12 @@ databroom clean datos.csv --step 'reconcile={"other": "system_b", "keys": ["acco
 
 Evaluate data-quality and consistency rules (uniqueness, completeness, domains, formats, ...).
 
-| Parámetro | Tipo | Por defecto | Descripción |
+| Parameter | Kind | Default | Description |
 |---|---|---|---|
-| `checks`* | list | — | Lista de reglas {'type': ..., ...}; tipos: not_null, completeness, unique, in_set, range, regex, dtype, rule, temporal_order, monotonic, compare, referential |
-| `mode` | choice (flag, failures, summary) | `"flag"` | flag: indicador por fila; failures: filas que incumplen; summary: estadísticas por regla |
-| `group_by` | columns | `null` | Desagregar el resumen por estas variables |
-| `prefix` | str | `"chk_"` | Prefijo de las columnas indicadoras |
+| `checks`* | list | — | List of rules {'type': ..., ...}; types: not_null, completeness, unique, in_set, range, regex, dtype, rule, temporal_order, monotonic, compare, referential |
+| `mode` | choice (flag, failures, summary) | `"flag"` | flag: one indicator per row; failures: rows that fail; summary: statistics per rule |
+| `group_by` | columns | `null` | Break the summary down by these variables |
+| `prefix` | str | `"chk_"` | Prefix of the indicator columns |
 | `output` | str | `null` | Store the result as a named dataset and keep the current data unchanged |
 
 ```python
@@ -1007,68 +1007,68 @@ broom.validate(checks=[{'type': 'unique', 'columns': ['loan_id']}, {'type': 'not
 ```
 
 ```bash
-databroom clean datos.csv --step 'validate={"checks": [{"type": "unique", "columns": ["loan_id"]}, {"type": "not_null", "columns": ["balance", "rate"]}, {"type": "range", "column": "rate", "min": 0, "max": 1}, {"type": "compare", "a": "pd_model", "b": "pd_recalc", "tolerance": 1e-06}], "mode": "summary", "output": "validation_report"}' -o salida.csv
+databroom clean data.csv --step 'validate={"checks": [{"type": "unique", "columns": ["loan_id"]}, {"type": "not_null", "columns": ["balance", "rate"]}, {"type": "range", "column": "rate", "min": 0, "max": 1}, {"type": "compare", "a": "pd_model", "b": "pd_recalc", "tolerance": 1e-06}], "mode": "summary", "output": "validation_report"}' -o out.csv
 ```
 
-## Lenguaje de expresiones
+## Expression language
 
-Usado por `filter_rows`, `derive`, `case_when`, `flag`, las reglas de `validate` y los presets.
-Se analiza con una lista blanca de sintaxis (sin `eval`/`exec`): operadores `+ - * / // % **`,
-comparaciones, `and` / `or` / `not` (también `&`, `|`, `~`), `x in [..]`, `a if c else b`,
-columnas por nombre, entre acentos graves (`` `Monto total` ``) o con `col("...")`.
+Used by `filter_rows`, `derive`, `case_when`, `flag`, the `validate` rules and the presets.
+It is parsed against a syntax whitelist (no `eval`/`exec`): operators `+ - * / // % **`,
+comparisons, `and` / `or` / `not` (also `&`, `|`, `~`), `x in [..]`, `a if c else b`,
+columns by name, in backticks (`` `Total amount` ``) or with `col("...")`.
 
-Semántica común a todos los motores y lenguajes: una comparación con un valor faltante es falsa;
-la división por cero da faltante (`zero_division="null"`), infinito (`"inf"`) o error
-(`"error"`); `%` toma el signo del divisor; `round` redondea al par sobre `x * 10**n`.
+Semantics shared by every engine and language: a comparison with a missing value is false;
+division by zero gives missing (`zero_division="null"`), infinity (`"inf"`) or an error
+(`"error"`); `%` takes the sign of the divisor; `round` rounds half to even on `x * 10**n`.
 
-| Función | Argumentos | Descripción |
+| Function | Arguments | Description |
 |---|---|---|
-| `abs` | 1 | Valor absoluto |
-| `add_days` | 2 | Suma n días (n entero literal) |
-| `add_months` | 2 | Suma n meses calendario, recortando a fin de mes (n entero literal) |
-| `between` | 3 | lo <= x <= hi (ambos extremos incluidos) |
-| `ceil` | 1 | Redondeo hacia arriba |
-| `clip` | 3 | Limita x al intervalo [lo, hi]; usar None para omitir un límite |
-| `coalesce` | 2+ | Primer valor no nulo |
-| `concat` | 2+ | Concatena textos (nulo si alguno es nulo) |
-| `contains` | 2 | Contiene el texto literal (sensible a mayúsculas) |
-| `day` | 1 | Día del mes |
-| `days_between` | 2 | Días entre dos fechas: days_between(inicio, fin), sin horas |
-| `endswith` | 2 | Termina en el texto |
-| `exp` | 1 | Exponencial |
-| `floor` | 1 | Redondeo hacia abajo |
-| `format_date` | 2 | Fecha como texto con formato strftime: format_date(x, "%Y-%m") |
-| `greatest` | 2+ | Máximo por fila ignorando nulos |
-| `if_else` | 3 | if_else(condición, si_verdadero, si_falso) |
-| `is_null` | 1 | Valor faltante (nulo o NaN) |
-| `isin` | 2 | Pertenencia a una lista: isin(x, [a, b]) |
-| `least` | 2+ | Mínimo por fila ignorando nulos |
-| `length` | 1 | Longitud del texto |
-| `log` | 1 | Logaritmo natural (nulo si el argumento es <= 0) |
-| `log10` | 1 | Logaritmo en base 10 (nulo si el argumento es <= 0) |
-| `lower` | 1 | Minúsculas |
-| `matches` | 2 | Coincide con la expresión regular (búsqueda) |
-| `month` | 1 | Mes (1-12) |
-| `month_end` | 1 | Último día del mes (sin hora) |
-| `month_start` | 1 | Primer día del mes (sin hora) |
-| `months_between` | 2 | Diferencia de meses calendario: (año2-año1)*12 + (mes2-mes1) |
-| `not_null` | 1 | Valor presente |
-| `power` | 2 | Potencia power(x, y) = x ** y |
-| `quarter` | 1 | Trimestre (1-4) |
-| `round` | 1-2 | Redondeo a n decimales (mitad al par, como numpy) |
-| `sqrt` | 1 | Raíz cuadrada (nulo si el argumento es negativo) |
-| `startswith` | 2 | Empieza por el texto |
-| `strip` | 1 | Elimina espacios al inicio y al final |
-| `upper` | 1 | Mayúsculas |
-| `year` | 1 | Año |
-| `col` | 1 | Referencia a columna por nombre: col("Nombre con espacios") |
-| `date` | 1 | Fecha literal: date("2024-01-31") o date("2024-01-31 10:30:00") |
+| `abs` | 1 | Absolute value |
+| `add_days` | 2 | Add n days (n an integer literal) |
+| `add_months` | 2 | Add n calendar months, clamping to month end (n an integer literal) |
+| `between` | 3 | lo <= x <= hi (both endpoints included) |
+| `ceil` | 1 | Round up |
+| `clip` | 3 | Limit x to the interval [lo, hi]; use None to skip a limit |
+| `coalesce` | 2+ | First non-null value |
+| `concat` | 2+ | Concatenate texts (null if any is null) |
+| `contains` | 2 | Contains the literal text (case-sensitive) |
+| `day` | 1 | Day of the month |
+| `days_between` | 2 | Days between two dates: days_between(start, end), ignoring time |
+| `endswith` | 2 | Ends with the text |
+| `exp` | 1 | Exponential |
+| `floor` | 1 | Round down |
+| `format_date` | 2 | Date as text with a strftime format: format_date(x, "%Y-%m") |
+| `greatest` | 2+ | Row-wise maximum ignoring nulls |
+| `if_else` | 3 | if_else(condition, if_true, if_false) |
+| `is_null` | 1 | Missing value (null or NaN) |
+| `isin` | 2 | Membership in a list: isin(x, [a, b]) |
+| `least` | 2+ | Row-wise minimum ignoring nulls |
+| `length` | 1 | Text length |
+| `log` | 1 | Natural logarithm (null if the argument is <= 0) |
+| `log10` | 1 | Base-10 logarithm (null if the argument is <= 0) |
+| `lower` | 1 | Lowercase |
+| `matches` | 2 | Matches the regular expression (search) |
+| `month` | 1 | Month (1-12) |
+| `month_end` | 1 | Last day of the month (no time) |
+| `month_start` | 1 | First day of the month (no time) |
+| `months_between` | 2 | Calendar month difference: (year2-year1)*12 + (month2-month1) |
+| `not_null` | 1 | Value present |
+| `power` | 2 | Power: power(x, y) = x ** y |
+| `quarter` | 1 | Quarter (1-4) |
+| `round` | 1-2 | Round to n decimals (half to even, like numpy) |
+| `sqrt` | 1 | Square root (null if the argument is negative) |
+| `startswith` | 2 | Starts with the text |
+| `strip` | 1 | Remove leading and trailing spaces |
+| `upper` | 1 | Uppercase |
+| `year` | 1 | Year |
+| `col` | 1 | Column reference by name: col("Name with spaces") |
+| `date` | 1 | Date literal: date("2024-01-31") or date("2024-01-31 10:30:00") |
 
-**DSL de condiciones** (JSON, útil en la GUI y en pipelines): `{"column": c, "op": op, "value": v}`, `{"column": c, "op": op, "value_column": c2}`, `{"all": [...]}`, `{"any": [...]}`, `{"not": ...}`, `{"expr": "..."}`; una lista equivale a `all`. Operadores: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `not_in`, `between`, `is_null`, `not_null`, `contains`, `startswith`, `endswith`, `matches`.
+**Condition DSL** (JSON, handy in the GUI and in pipelines): `{"column": c, "op": op, "value": v}`, `{"column": c, "op": op, "value_column": c2}`, `{"all": [...]}`, `{"any": [...]}`, `{"not": ...}`, `{"expr": "..."}`; a list means `all`. Operators: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `not_in`, `between`, `is_null`, `not_null`, `contains`, `startswith`, `endswith`, `matches`.
 
-## Valores admitidos
+## Accepted values
 
-- Agregaciones (`aggregate`): `count`, `size`, `nunique`, `sum`, `mean`, `median`, `min`, `max`, `std`, `var`, `first`, `last`, `n_null`, `pct_null`, `pct_rows`, `weighted_mean`.
-- Funciones de ventana (`window`): `sum`, `mean`, `median`, `min`, `max`, `std`, `var`, `count`, `size`, `nunique`, `weighted_mean`, `shift`, `diff`, `pct_change`, `cumsum`, `cummax`, `cummin`, `cumcount`, `rank`, `rolling_sum`, `rolling_mean`, `rolling_min`, `rolling_max`.
-- Reglas de validación (`validate`): `not_null`, `completeness`, `unique`, `in_set`, `range`, `regex`, `dtype`, `rule`, `temporal_order`, `monotonic`, `compare`, `referential`. Cada regla admite `name` y `max_failed_pct` (porcentaje de incumplimientos tolerado).
+- Aggregations (`aggregate`): `count`, `size`, `nunique`, `sum`, `mean`, `median`, `min`, `max`, `std`, `var`, `first`, `last`, `n_null`, `pct_null`, `pct_rows`, `weighted_mean`.
+- Window functions (`window`): `sum`, `mean`, `median`, `min`, `max`, `std`, `var`, `count`, `size`, `nunique`, `weighted_mean`, `shift`, `diff`, `pct_change`, `cumsum`, `cummax`, `cummin`, `cumcount`, `rank`, `rolling_sum`, `rolling_mean`, `rolling_min`, `rolling_max`.
+- Validation rules (`validate`): `not_null`, `completeness`, `unique`, `in_set`, `range`, `regex`, `dtype`, `rule`, `temporal_order`, `monotonic`, `compare`, `referential`. Every rule accepts `name` and `max_failed_pct` (tolerated percentage of failures).
 
