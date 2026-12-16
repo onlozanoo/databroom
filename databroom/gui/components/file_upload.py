@@ -21,6 +21,18 @@ ENGINE_OPTIONS = {
 }
 PARQUET_SOURCES = {"original": "Original file", "current": "Current (cleaned) data"}
 PREVIEW_ROWS = 50
+UPLOAD_TYPES = ['csv', 'tsv', 'txt', 'xlsx', 'xls', 'json', 'parquet', 'pkl', 'pickle']
+CUSTOM_SEPARATOR = "custom"
+SEPARATOR_OPTIONS = {
+    ",": "Comma (,)",
+    ";": "Semicolon (;)",
+    "\t": "Tab",
+    "|": "Pipe (|)",
+    " ": "Space",
+    CUSTOM_SEPARATOR: "Custom...",
+}
+ENCODINGS = ['utf-8', 'latin-1', 'cp1252']
+SEPARATOR_ESCAPES = {"\\t": "\t"}
 
 
 def render_file_upload():
@@ -30,8 +42,9 @@ def render_file_upload():
     # 1. File Uploader Widget
     uploaded_file = st.file_uploader(
         t("Choose a file"),
-        type=['csv', 'xlsx', 'xls', 'json', 'parquet', 'pkl', 'pickle'],
-        help=t("Upload CSV, Excel, JSON, Parquet or pickle files (pickle only after confirming you trust it). "
+        type=UPLOAD_TYPES,
+        help=t("Upload CSV / TXT / TSV, Excel, JSON, Parquet or pickle files (pickle only after confirming you "
+               "trust it). Text files are read as delimited data and their separator is detected. "
                "Files of 50 MB or more are processed with polars automatically. Uploads are held in memory; "
                "start the GUI with `databroom gui --max-upload-mb N` to change the size limit.")
     )
@@ -78,8 +91,12 @@ def _initialize_import_state(uploaded_file):
 
     # Default params based on extension
     params = {}
-    if uploaded_file.name.lower().endswith('.csv'):
-        params = {'sep': ',', 'encoding': 'utf-8', 'header': 0}
+    if file_io.is_delimited(uploaded_file.name):
+        # .tsv -> tab; .csv / .txt -> detected from the first lines (the user can change it)
+        sep = file_io.default_separator(uploaded_file) or file_io.sniff_separator(uploaded_file)
+        params = {'sep': sep, 'encoding': 'utf-8', 'header': 0}
+        # Widgets are initialized through session_state (not default args) so a new file resets them
+        _init_csv_widgets(params, overwrite=True)
     elif uploaded_file.name.lower().endswith(('.xlsx', '.xls')):
         params = {'header': 0}
 
@@ -101,8 +118,10 @@ def _render_preview_screen(uploaded_file):
             return params
         params = {**params, 'trust_pickle': True}
 
-    if uploaded_file.name.lower().endswith('.csv'):
+    if file_io.is_delimited(uploaded_file.name):
         params = _render_csv_options(params)
+        if params is None:  # invalid custom separator: the message is already shown
+            return None
     elif uploaded_file.name.lower().endswith(('.xlsx', '.xls')):
         params = _render_excel_options(params, uploaded_file)
 
@@ -164,23 +183,55 @@ def _render_engine_options(uploaded_file):
     st.session_state['import_engine'] = engine
     return engine
 
+def parse_custom_separator(text):
+    """A custom separator is one character; ``\\t`` is accepted for tab. None when invalid."""
+    value = SEPARATOR_ESCAPES.get(text, text or "")
+    return value if len(value) == 1 else None
+
+def _init_csv_widgets(params, overwrite=False):
+    """Set the separator / encoding widget state from import params."""
+    sep = params.get('sep', ',')
+    known = sep in SEPARATOR_OPTIONS and sep != CUSTOM_SEPARATOR
+    encoding = params.get('encoding', 'utf-8')
+    values = {
+        'csv_sep_choice': sep if known else CUSTOM_SEPARATOR,
+        'csv_sep_custom': "" if known else ("\\t" if sep == "\t" else sep),
+        'csv_encoding': encoding if encoding in ENCODINGS else 'utf-8',
+    }
+    for key, value in values.items():
+        if overwrite or key not in st.session_state:
+            st.session_state[key] = value
+
 def _render_csv_options(params):
-    """Render CSV specific options."""
+    """Render delimited text options (separator, encoding). None when the separator is invalid."""
+    _init_csv_widgets(params)  # after "Re-configure Import" Streamlit may have dropped the widget state
+    labels = {value: t(label) for value, label in SEPARATOR_OPTIONS.items()}
+
     col1, col2 = st.columns(2)
     with col1:
-        sep = st.selectbox(
+        choice = st.selectbox(
             t("Separator"),
-            options=[',', ';', '\t', '|'],
-            index=[',', ';', '\t', '|'].index(params.get('sep', ',')),
-            key='csv_sep'
+            options=list(SEPARATOR_OPTIONS),
+            format_func=labels.get,
+            help=t("Character between the values of a row. It is detected from the first lines of the file."),
+            key='csv_sep_choice'
         )
     with col2:
-        encoding = st.selectbox(
-            t("Encoding"),
-            options=['utf-8', 'latin-1', 'cp1252'],
-            index=['utf-8', 'latin-1', 'cp1252'].index(params.get('encoding', 'utf-8')),
-            key='csv_encoding'
+        encoding = st.selectbox(t("Encoding"), options=ENCODINGS, key='csv_encoding')
+
+    sep = choice
+    if choice == CUSTOM_SEPARATOR:
+        text = st.text_input(
+            t("Custom separator"),
+            max_chars=2,
+            placeholder="~",
+            help=t("A single character, for example ~ or ^. Type \\t for tab."),
+            key='csv_sep_custom'
         )
+        sep = parse_custom_separator(text)
+        if sep is None:
+            st.warning(t("Type the separator: a single character (\\t for tab)."))
+            return None
 
     params['sep'] = sep
     params['encoding'] = encoding

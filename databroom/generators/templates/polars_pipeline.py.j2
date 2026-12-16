@@ -20,8 +20,8 @@ import polars as pl
 
 {% endif %}
 
-def read_data(path):
-    """Read a CSV / Excel / JSON / Parquet file with polars."""
+def read_data(path, sep=","):
+    """Read a CSV / TXT / Excel / JSON / Parquet file with polars (sep: delimited text only)."""
     lower = path.lower()
     if lower.endswith((".xlsx", ".xls")):
         return pl.read_excel(path)
@@ -31,14 +31,14 @@ def read_data(path):
         return pl.read_json(path)
     if lower.endswith((".parquet", ".pq")):
         return pl.read_parquet(path)
-    return pl.read_csv(path)
+    return pl.read_csv(path, separator=sep)
 
 
-df = read_data("{{ filename or 'your_data_file.csv' }}")
+df = read_data("{{ filename or 'your_data_file.csv' }}"{% if csv_sep %}, sep={{ csv_sep | pyrepr }}{% endif %})
 df_original = df
 datasets = {}
 {% for alias, source in datasets.items() %}
-datasets["{{ alias }}"] = read_data("{{ (source or {}).get('path') or (alias ~ '.csv') }}")
+datasets["{{ alias }}"] = read_data("{{ (source or {}).get('path') or (alias ~ '.csv') }}"{% if source | source_sep %}, sep={{ source | source_sep | pyrepr }}{% endif %})
 {% endfor %}
 
 {{ steps }}

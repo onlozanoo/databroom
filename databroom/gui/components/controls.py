@@ -74,7 +74,8 @@ def render_reload_button():
             
             # Recreate Broom instance with current data (Broom is already imported at module level)
             from databroom.core.broom import Broom
-            st.session_state.broom = Broom(current_df)
+            # Keep the load report: the exported code still reads the original file (separator, ...)
+            st.session_state.broom = Broom(current_df, load_report=st.session_state.broom.load_report)
             st.session_state.cleaning_history = []
             
             st.success("⚡ " + t("Broom reloaded with latest operations!"))
