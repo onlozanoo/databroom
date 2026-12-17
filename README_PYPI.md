@@ -39,6 +39,19 @@ pip install databroom            # engine, API and CLI
 pip install "databroom[gui]"     # adds the Streamlit GUI
 ```
 
+## What's new in 0.7.1
+
+Additive release for front ends such as the Databroom GUI (no behaviour changes):
+
+- **`databroom.core.execution`**: `run_steps(broom, steps, until=None)` runs pipeline steps in order, skipping
+  steps with `"enabled": false` and stopping before step `until`; failures raise `StepExecutionError` with the
+  step index. `preview_step(data, function, args, kwargs, sample_rows=1000)` runs one operation on the first rows
+  without changing the data or its history.
+- **`row_local` operation flag**: `OperationSpec.row_local` (also in `describe()`) tells whether a preview on the
+  first rows shows exactly what those rows become (filters, column maps, renames...) or is only approximate
+  (sorting, duplicates, aggregates, windows, data-dependent thresholds).
+- **Form metadata**: `Param.to_dict()` now also returns `min`, `max`, `must_exist` and `ui`.
+
 ## What's new in 0.7
 
 - **Streamlit is optional** (breaking): `pip install databroom` installs the engine, API and CLI only.
