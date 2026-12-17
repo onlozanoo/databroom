@@ -35,7 +35,8 @@ databroom clean messy_data.csv --clean-all --output-file clean_data.csv --output
 ## Installation
 
 ```bash
-pip install databroom
+pip install databroom            # engine, API and CLI
+pip install "databroom[gui]"     # adds the Streamlit GUI
 ```
 
 ## What's new in 0.6

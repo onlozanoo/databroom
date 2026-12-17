@@ -745,7 +745,7 @@ def gui_command(
     • Handle missing data with multiple strategies
     
     [bold red]Requirements:[/bold red]
-    • Streamlit must be installed: [dim]pip install streamlit[/dim]
+    • The GUI extra must be installed: [dim]pip install "databroom\\[gui]"[/dim]
     • Web browser for interface access
     
     [bold green]Usage Tips:[/bold green]
@@ -776,7 +776,15 @@ def gui_command(
     import os
     from pathlib import Path
     
+    import importlib.util
+
     from databroom.gui.launcher import DEFAULT_PORT, get_max_upload_mb, streamlit_command
+
+    # Streamlit is an optional dependency (the [gui] extra)
+    if importlib.util.find_spec("streamlit") is None:
+        console.print("[red]Streamlit not installed![/red]")
+        console.print('Install the GUI extra with: [bold]pip install "databroom\\[gui]"[/bold]')
+        raise typer.Exit(1)
 
     # Configure port and upload limit
     server_port = port or DEFAULT_PORT
@@ -830,7 +838,7 @@ def gui_command(
             
     except ImportError:
         console.print("[red]Streamlit not installed![/red]")
-        console.print("Install with: [bold]pip install streamlit[/bold]")
+        console.print('Install the GUI extra with: [bold]pip install "databroom\\[gui]"[/bold]')
         raise typer.Exit(1)
     except Exception as e:
         console.print(f"[red]Unexpected error: {e}[/red]")

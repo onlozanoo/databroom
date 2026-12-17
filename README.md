@@ -132,18 +132,18 @@ databroom clean survey_data.xlsx \
 ### Installation
 
 ```bash
-# Complete installation - CLI + GUI + API (recommended)
+# Engine, API and CLI
 pip install databroom
 
 # Verify installation
 databroom --version
 
-# CLI + API only (no Streamlit GUI)
-pip install databroom[cli]
-
-# GUI + API only (no CLI interface)  
-pip install databroom[gui]
+# Add the Streamlit GUI (streamlit, ydata-profiling)
+pip install "databroom[gui]"
 ```
+
+> **Since 0.7 (unreleased):** Streamlit and ydata-profiling are no longer installed by default.
+> `databroom gui` needs the `[gui]` extra.
 
 ### Command Line Interface (Primary Interface)
 
