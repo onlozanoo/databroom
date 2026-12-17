@@ -69,6 +69,37 @@ adicionales* los datasets que el pipeline necesite.
   originales.
 - Los parámetros se validan antes de ejecutar: un error no modifica los datos ni el historial.
 
+## Editar el historial y reanudar la ejecución (0.8)
+
+Las interfaces que guardan los pasos fuera de un `Broom` (por ejemplo, Databroom GUI, que los guarda en el
+manifiesto del proyecto) trabajan sobre la lista de pasos con estas funciones:
+
+- `databroom.core.history`: `insert_step`, `replace_step`, `move_step`, `set_enabled`, `remove_step` y
+  `truncate`. Nunca modifican la lista recibida: devuelven un `HistoryChange` con la lista nueva y
+  `first_affected`, el primer paso cuyo resultado puede cambiar. Los estados tras `steps[:first_affected]`
+  siguen siendo válidos. `first_difference(antes, después)` calcula ese índice para dos listas cualesquiera.
+  Un paso puede llevar claves propias de la interfaz (un id, una etiqueta): se conservan y no se comparan.
+- `run_steps(broom, steps, start=k)` reanuda desde un estado ya calculado (el que deja `steps[:k]`), sin
+  volver a ejecutar desde la fuente. Los pasos con `"enabled": false` se conservan pero no se ejecutan.
+- `check_steps(datos, steps, start=0, sample_rows=1000)` ejecuta los pasos sobre una copia de las primeras
+  filas e informa, paso a paso, `ok`, `error` (con el mensaje), `disabled` o `not_run`, junto con las
+  columnas y tipos que deja cada uno. Se detiene en el primer error, igual que `run_steps`; los pasos que
+  fallan solo se informan, nunca se borran. Con `sample_rows=None` usa todas las filas; sobre una muestra, un
+  paso que depende de los valores puede comportarse distinto con los datos completos (`sampled`).
+
+```python
+from databroom import Broom
+from databroom.core import history
+from databroom.core.execution import check_steps, run_steps
+
+steps = [...]                                        # pasos del pipeline v2
+change = history.move_step(steps, 3, 1)
+report = check_steps(Broom.from_file("ventas.csv"), change.steps)
+if report.ok:
+    kept = run_steps(Broom.from_file("ventas.csv"), steps, until=change.first_affected)
+    state = run_steps(kept, change.steps, start=change.first_affected)
+```
+
 ## Seguridad
 
 - Las expresiones nunca se evalúan con `eval` / `exec`.

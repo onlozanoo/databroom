@@ -209,3 +209,113 @@ def test_row_local_operations_give_the_same_rows_on_a_sample(name, params):
     head = full.head(len(sample)).reset_index(drop=True)
     pd.testing.assert_frame_equal(sample.reset_index(drop=True), head,
                                   check_dtype=False, check_categorical=False)
+
+
+# ---------------------------------------------------------------------------
+# run_steps(start=) and check_steps (0.8.0)
+# ---------------------------------------------------------------------------
+
+from databroom.core.execution import DISABLED, ERROR, NOT_RUN, OK, check_steps  # noqa: E402
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("start", [0, 1, 2, 3])
+def test_run_steps_can_resume_from_a_computed_state(engine, start):
+    full = run_steps(Broom(frame(engine)), STEPS)
+    partial = run_steps(Broom(frame(engine)), STEPS, until=start)
+    resumed = run_steps(partial, STEPS, start=start)
+    pd.testing.assert_frame_equal(resumed.to_pandas(), full.to_pandas())
+    assert [h["function"] for h in resumed.get_history()] == [s["function"] for s in STEPS]
+
+
+def test_run_steps_start_reports_absolute_indexes_and_honours_until():
+    steps = STEPS + [{"function": "rename_columns", "kwargs": {"mapping": {"missing": "x"}}}]
+    base = run_steps(Broom(frame("pandas")), steps, until=2)
+    with pytest.raises(StepExecutionError) as info:
+        run_steps(base, steps, start=2)
+    assert info.value.index == 3
+    stopped = run_steps(run_steps(Broom(frame("pandas")), steps, until=2), steps, start=2, until=3)
+    assert [h["function"] for h in stopped.get_history()] == [s["function"] for s in STEPS]
+    untouched = run_steps(Broom(frame("pandas")), steps, start=2, until=1)
+    assert untouched.get_history() == []
+
+
+@pytest.mark.parametrize("start", [-1, True, 1.5])
+def test_run_steps_rejects_an_invalid_start(start):
+    with pytest.raises(ValueError, match="start"):
+        run_steps(Broom(frame("pandas")), STEPS, start=start)
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_check_steps_reports_each_step_and_leaves_the_data_untouched(engine):
+    broom = Broom(frame(engine, rows=30))
+    before = broom.to_pandas().copy()
+
+    report = check_steps(broom, STEPS, sample_rows=10)
+
+    assert report.ok and report.first_error is None
+    assert [c.status for c in report.steps] == [OK, OK, OK]
+    assert [c.index for c in report.steps] == [0, 1, 2]
+    expected = run_steps(Broom(frame(engine, rows=10)), STEPS, until=1).get_df()
+    assert [col["name"] for col in report.steps[0].columns] == [str(c) for c in expected.columns]
+    assert [col["dtype"] for col in report.steps[0].columns] == [str(t) for t in expected.dtypes]
+    assert all(set(col) == {"name", "dtype"} for col in report.steps[0].columns)
+    assert report.total_rows == 30 and report.sample_rows == 10 and report.sampled
+    assert broom.get_history() == []
+    pd.testing.assert_frame_equal(broom.to_pandas(), before)
+
+
+def test_check_steps_stops_at_the_first_error_and_keeps_later_steps():
+    steps = [
+        {"function": "rename_columns", "kwargs": {"mapping": {"group": "team"}}},
+        dict(STEPS[1], enabled=False),
+        {"function": "sort_rows", "kwargs": {"by": ["group"]}},  # 'group' was renamed: fails
+        STEPS[2],
+    ]
+    report = check_steps(frame("pandas"), steps)
+
+    assert not report.ok and report.first_error == 2
+    assert [c.status for c in report.steps] == [OK, DISABLED, ERROR, NOT_RUN]
+    assert report.steps[1].columns == report.steps[0].columns  # a disabled step keeps the columns
+    assert "group" in report.steps[2].message
+    assert report.steps[2].function == "sort_rows" and report.steps[2].columns is None
+    assert report.steps[3].message is None and report.steps[3].columns is None
+    assert not report.sampled  # 10 rows < default sample
+
+
+def test_check_steps_reports_unknown_and_malformed_steps():
+    report = check_steps(frame("pandas"), [{"function": "no_such_operation"}, STEPS[0]])
+    assert report.steps[0].status == ERROR and "not available" in report.steps[0].message
+    assert report.steps[1].status == NOT_RUN
+    malformed = check_steps(frame("pandas"), ["not a step"])
+    assert malformed.steps[0].status == ERROR and malformed.steps[0].function is None
+
+
+def test_check_steps_from_a_start_index_and_on_every_row():
+    state = run_steps(Broom(frame("pandas", rows=40)), STEPS, until=1)
+    report = check_steps(state, STEPS, start=1, sample_rows=None)
+    assert [c.index for c in report.steps] == [1, 2]
+    assert report.sample_rows == report.total_rows == 40 and not report.sampled
+
+
+def test_check_steps_uses_source_datasets_of_the_broom():
+    broom = Broom(frame("pandas"))
+    broom.add_dataset("groups", pd.DataFrame({"group": ["a", "b"], "label": ["A", "B"]}))
+    report = check_steps(broom, [{"function": "join", "kwargs": {"other": "groups", "on": ["group"]}}])
+    assert report.ok
+    assert "label" in [col["name"] for col in report.steps[0].columns]
+
+
+def test_check_steps_to_dict_is_json_ready():
+    import json
+
+    report = check_steps(frame("polars"), [STEPS[0], {"function": "no_such_operation"}])
+    data = json.loads(json.dumps(report.to_dict()))
+    assert data["ok"] is False and data["first_error"] == 1
+    assert data["steps"][0]["status"] == "ok" and data["steps"][1]["status"] == "error"
+
+
+@pytest.mark.parametrize("kwargs", [{"sample_rows": 0}, {"start": -1}])
+def test_check_steps_rejects_invalid_arguments(kwargs):
+    with pytest.raises(ValueError):
+        check_steps(frame("pandas"), STEPS, **kwargs)
