@@ -93,6 +93,7 @@ def drop_duplicates(df, subset=None, keep="first", order_by=None):
 
 @operation(
     category="cleaning",
+    row_local=True,
     params=[
         Param("columns", "columns", help="Text columns"),
         Param("steps", "list", validator=validate_text_steps,
@@ -200,6 +201,7 @@ def _resolve_replace(df, columns, mapping, match="exact", unmapped="keep", defau
 
 @operation(
     category="cleaning",
+    row_local=True,
     resolve=_resolve_replace,
     params=[
         Param("columns", "columns"),

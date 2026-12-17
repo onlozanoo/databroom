@@ -22,6 +22,7 @@ def _resolve_selection(df, columns=None, dtypes=None, pattern=None, mode="keep")
 
 @operation(
     category="selection",
+    row_local=True,
     params=[
         Param("columns", "columns", default=None, help="Explicit columns (in this order)"),
         Param("dtypes", "list", default=None, validator=check_categories,
@@ -47,6 +48,7 @@ def select_columns(df, columns=None, dtypes=None, pattern=None, mode="keep"):
 
 @operation(
     category="selection",
+    row_local=True,
     params=[
         Param("where", "condition", validator=expr.validate_condition,
               help="Condition: expression ('age >= 18 and region in [\"N\", \"S\"]') or DSL"),

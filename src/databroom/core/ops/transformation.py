@@ -32,6 +32,7 @@ def _check_expressions(value):
 
 @operation(
     category="transformation",
+    row_local=True,
     params=[
         Param("expressions", "mapping", validator=_check_expressions,
               help="{column: expression}; each expression may use the columns created before it"),
@@ -148,6 +149,7 @@ def _expand_case_when(p):
 preset(
     "case_when",
     category="transformation",
+    row_local=True,
     summary="Conditional classification: first matching rule wins (np.select / CASE WHEN)",
     params=[
         Param("alias", "new_column"),
@@ -163,6 +165,7 @@ preset(
 preset(
     "flag",
     category="transformation",
+    row_local=True,
     summary="Indicator variable: 1 when the condition holds, 0 otherwise",
     params=[
         Param("where", "condition", validator=expr.validate_condition),
@@ -214,6 +217,7 @@ def _expand_bins(p):
 preset(
     "bin_values",
     category="transformation",
+    row_local=True,
     summary="Classify a numeric variable into intervals (pd.cut); values outside the edges are missing",
     params=[
         Param("column", "column"),
@@ -231,6 +235,7 @@ preset(
 preset(
     "ratio",
     category="transformation",
+    row_local=True,
     summary="Ratios, rates and proportions: numerator / denominator * scale (zero divisor -> missing)",
     params=[
         Param("numerator", "any", help="Column (text) or number"),
@@ -251,6 +256,7 @@ preset(
 preset(
     "apply_factor",
     category="transformation",
+    row_local=True,
     summary="Adjustment factors: multiply (or divide) a magnitude by a coefficient or a factor column",
     params=[
         Param("column", "column"),
@@ -277,6 +283,7 @@ def _expand_discount(p):
 preset(
     "discount_cashflow",
     category="transformation",
+    row_local=True,
     summary="Present value of future flows: amount / (1 + rate) ** periods (or continuous exp(-rate * t))",
     params=[
         Param("amount", "any", help="Column or number"),
@@ -301,6 +308,7 @@ def _expand_clip(p):
 preset(
     "clip_values",
     category="transformation",
+    row_local=True,
     summary="Limits and restrictions: cap values to [lower, upper]",
     params=[
         Param("column", "column"),
@@ -333,6 +341,7 @@ def _expand_math(p):
 preset(
     "math_transform",
     category="transformation",
+    row_local=True,
     summary="Mathematical functions: ceil, floor, round, abs, sqrt, log, log10, exp, power",
     params=[
         Param("column", "column"),

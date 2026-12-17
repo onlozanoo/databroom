@@ -175,24 +175,25 @@ def standardize_values(df, columns: Optional[List[str]] = None):
 
 from databroom.core import registry as _registry  # noqa: E402
 
-for _func, _category in (
-    (remove_empty_cols, "cleaning"),
-    (remove_empty_rows, "cleaning"),
-    (clean_columns, "structure"),
-    (clean_rows, "cleaning"),
-    (rename_column, "structure"),
-    (reorder_columns, "structure"),
-    (drop_columns, "selection"),
-    (keep_columns, "selection"),
-    (promote_headers, "structure"),
-    (remove_n_rows, "structure"),
-    (clean_all, "cleaning"),
-    (standardize_column_names, "structure"),
-    (normalize_column_names, "structure"),
-    (normalize_values, "cleaning"),
-    (standardize_values, "cleaning"),
+# Third value: row_local (see OperationSpec.row_local)
+for _func, _category, _row_local in (
+    (remove_empty_cols, "cleaning", False),
+    (remove_empty_rows, "cleaning", True),
+    (clean_columns, "structure", False),
+    (clean_rows, "cleaning", True),
+    (rename_column, "structure", True),
+    (reorder_columns, "structure", True),
+    (drop_columns, "selection", True),
+    (keep_columns, "selection", True),
+    (promote_headers, "structure", False),
+    (remove_n_rows, "structure", False),
+    (clean_all, "cleaning", False),
+    (standardize_column_names, "structure", True),
+    (normalize_column_names, "structure", True),
+    (normalize_values, "cleaning", True),
+    (standardize_values, "cleaning", True),
 ):
-    _registry.register_legacy(_func, _category)
+    _registry.register_legacy(_func, _category, row_local=_row_local)
 
 from databroom.core import ops as _ops  # noqa: E402,F401  (registers catalog operations)
 

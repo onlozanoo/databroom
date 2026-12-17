@@ -127,6 +127,11 @@ class Param:
             "choices": list(self.choices),
             "nullable": self.nullable,
             "help": self.help,
+            # Added in 0.7.1 for interfaces that build forms from the schema
+            "min": self.min,
+            "max": self.max,
+            "must_exist": self.must_exist,
+            "ui": dict(self.ui),
         }
 
 
@@ -158,6 +163,12 @@ class OperationSpec:
     # Datasets referenced inside composite parameters (e.g. referential checks):
     # dataset_refs(params) -> [alias, ...]; they are passed as _datasets={alias: df}
     dataset_refs: Optional[Callable[[Dict[str, Any]], List[str]]] = None
+    # Row-local: every output row is computed from its own input row only (or rows are
+    # kept/dropped one by one), so running the operation on the first rows shows exactly
+    # what those rows become. False (the default) means the result may depend on other
+    # rows (sorting, duplicates, aggregates, windows, data-dependent thresholds...), so a
+    # preview on a sample is only approximate.
+    row_local: bool = False
 
     @property
     def is_preset(self) -> bool:
@@ -188,6 +199,7 @@ class OperationSpec:
             "preset": self.is_preset,
             "legacy": self.legacy,
             "order_sensitive": self.order_sensitive,
+            "row_local": self.row_local,
             "params": [p.to_dict() for p in self.params],
             "example": self.example,
         }
@@ -512,7 +524,7 @@ def _kind_from_annotation(annotation, name: str) -> str:
 
 
 def register_legacy(func, category: str, summary: Optional[str] = None,
-                    params: Optional[Dict[str, Param]] = None) -> OperationSpec:
+                    params: Optional[Dict[str, Param]] = None, row_local: bool = False) -> OperationSpec:
     """Register an original operation: parameters are passed through untouched."""
     spec = OperationSpec(
         name=func.__name__,
@@ -522,6 +534,7 @@ def register_legacy(func, category: str, summary: Optional[str] = None,
         params=_params_from_signature(func, params),
         summary=summary or (func.__doc__ or "").strip().split("\n")[0],
         legacy=True,
+        row_local=row_local,
     )
     return register(spec)
 
@@ -529,7 +542,8 @@ def register_legacy(func, category: str, summary: Optional[str] = None,
 def operation(name: Optional[str] = None, *, category: str, params: Sequence[Param],
               kind: str = TRANSFORM, summary: Optional[str] = None,
               order_sensitive: bool = False, supports_output: bool = False,
-              expand=None, example: Optional[Dict[str, Any]] = None, resolve=None, dataset_refs=None):
+              expand=None, example: Optional[Dict[str, Any]] = None, resolve=None, dataset_refs=None,
+              row_local: bool = False):
     """
     Register a new operation.
 
@@ -579,6 +593,7 @@ def operation(name: Optional[str] = None, *, category: str, params: Sequence[Par
             example=example,
             resolve=resolve,
             dataset_refs=dataset_refs,
+            row_local=row_local,
         )
         register(spec)
         return public
@@ -604,7 +619,7 @@ def _signature(param_list: List[Param]) -> inspect.Signature:
 
 def preset(name: str, *, category: str, params: Sequence[Param], expand,
            summary: str, kind: str = TRANSFORM, example: Optional[Dict[str, Any]] = None,
-           order_sensitive: bool = False, supports_output: bool = False):
+           order_sensitive: bool = False, supports_output: bool = False, row_local: bool = False):
     """
     Register a preset: a named configuration of base operations.
 
@@ -622,7 +637,7 @@ def preset(name: str, *, category: str, params: Sequence[Param], expand,
     impl.__doc__ = summary
     return operation(name, category=category, params=params, kind=kind, summary=summary,
                      expand=expand, example=example, order_sensitive=order_sensitive,
-                     supports_output=supports_output)(impl)
+                     supports_output=supports_output, row_local=row_local)(impl)
 
 
 def run_expansion(df, steps: List[Tuple[str, Dict[str, Any]]], datasets=None):

@@ -125,6 +125,7 @@ def _expand_time_window(p):
 preset(
     "time_window_flag",
     category="time_series",
+    row_local=True,
     summary="Flag observations whose date falls inside a horizon relative to a reference date",
     params=[
         Param("date", "column", help="Event date"),

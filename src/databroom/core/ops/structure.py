@@ -8,6 +8,7 @@ from databroom.core.registry import OperationError, Param, operation
 
 @operation(
     category="structure",
+    row_local=True,
     params=[Param("mapping", "mapping", validator=lambda m: mapping_of_strings(m, "rename_columns"),
                   help="{current_name: new_name}")],
     example={"mapping": {"Cust ID": "customer_id", "Amt": "amount"}},
@@ -46,6 +47,7 @@ def sort_rows(df, by, descending=False, nulls_last=True):
 
 @operation(
     category="structure",
+    row_local=True,
     params=[
         Param("name", "new_column", default="row_id"),
         Param("offset", "int", default=0),

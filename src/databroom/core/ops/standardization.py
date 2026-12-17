@@ -25,6 +25,7 @@ def _check_formats(formats):
 
 @operation(
     category="standardization",
+    row_local=True,
     params=[
         Param("types", "mapping", validator=_check_types,
               help="{column: type}; types: int, float, str, bool, date, datetime, category"),
@@ -75,6 +76,7 @@ def _expand_normalize_keys(p):
 preset(
     "normalize_keys",
     category="standardization",
+    row_local=True,
     summary="Homologate identifiers: text type, trimmed, same case, without accents / separators, zero padded",
     params=[
         Param("columns", "columns"),
@@ -142,6 +144,7 @@ def _expand_date_transform(p):
 preset(
     "date_transform",
     category="standardization",
+    row_local=True,
     summary="Date and period transformations: components, text format, month end/start, shifts, differences",
     params=[
         Param("column", "column"),
@@ -163,6 +166,7 @@ preset(
 preset(
     "date_diff",
     category="time_series",
+    row_local=True,
     summary="Time elapsed between two dates in days, weeks, calendar months or years",
     params=[
         Param("start", "column"),
