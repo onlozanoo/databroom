@@ -39,6 +39,17 @@ pip install databroom            # engine, API and CLI
 pip install "databroom[gui]"     # adds the Streamlit GUI
 ```
 
+## What's new in 0.7
+
+- **Streamlit is optional** (breaking): `pip install databroom` installs the engine, API and CLI only.
+  The Streamlit GUI and ydata-profiling moved to the `[gui]` extra; `databroom gui` explains how to add them.
+  The engine, registry and code generators never import Streamlit (covered by tests).
+- **`src/` layout**: the package now lives in `src/databroom`. Imports are unchanged.
+- **Debug log is opt-in**: importing or using Databroom no longer creates a `logs/` folder. Set
+  `DATABROOM_DEBUG=1` to write the debug log (to `DATABROOM_LOG_DIR`, default `logs`).
+- **Ready for external front ends**: the operation registry, pipeline v2 steps and `Broom.apply` are used by
+  the new Databroom GUI (React + FastAPI) through the public Python API.
+
 ## What's new in 0.6
 
 - **Delimited text files**: `.txt` and `.tsv` are read as delimited text. `.tsv` uses tab, and the

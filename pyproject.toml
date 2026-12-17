@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "databroom"
-version = "0.6.0"
+version = "0.7.0"
 description = "A cross-language DataFrame cleaning assistant with interactive GUI and one-click code export"
 readme = "README_PYPI.md"
 license = {text = "MIT"}
