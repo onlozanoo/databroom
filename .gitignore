@@ -28,4 +28,4 @@ AGENTS.md
 .claude
 .gitignore
 .streamlit/
-.env
+.env.venv/
