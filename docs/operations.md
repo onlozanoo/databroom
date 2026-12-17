@@ -1,7 +1,7 @@
 # Operations reference
 
 Generated with `python tools/gen_docs.py` from the operation registry
-(`databroom/core/registry.py`). Every operation is available in the API
+(`src/databroom/core/registry.py`). Every operation is available in the API
 (`broom.<operation>(...)` or `broom.apply("<operation>", ...)`), in the CLI
 (`databroom clean data.csv --step '<operation>={...}'`), in the GUI (*Operation catalog*
 panel) and in JSON pipelines (`{"function": ..., "kwargs": {...}}`).

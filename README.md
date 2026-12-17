@@ -437,7 +437,7 @@ done
 Databroom follows a modular architecture designed for extensibility and maintainability:
 
 ```
-databroom/
+src/databroom/
 ├── cli/                 # Command line interface (Typer + Rich)
 │   ├── main.py          # Entry point and app configuration
 │   ├── commands.py      # clean, run, convert, list, catalog, gui
@@ -521,14 +521,14 @@ pytest tests/core/             # Test core functionality
 
 ```bash
 # Format code
-black databroom/
-isort databroom/
+black src/databroom/
+isort src/databroom/
 
 # Lint
-flake8 databroom/
+flake8 src/databroom/
 
 # Type check
-mypy databroom/
+mypy src/databroom/
 ```
 
 ---

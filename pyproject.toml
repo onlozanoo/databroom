@@ -112,8 +112,10 @@ databroom = "databroom.cli.main:cli_main"
 [project.gui-scripts]
 databroom_gui = "databroom.gui.app:main"
 
-[tool.setuptools]
-packages = ["databroom", "databroom.cli", "databroom.core", "databroom.core.backends", "databroom.core.backends.pandas", "databroom.core.backends.polars", "databroom.core.expr", "databroom.core.ops", "databroom.gui", "databroom.i18n", "databroom.gui.components", "databroom.gui.utils", "databroom.gui.config", "databroom.generators", "databroom.generators.emitters"]
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["databroom*"]
+exclude = ["databroom.tests*"]
 
 [tool.setuptools.package-data]
 databroom = [

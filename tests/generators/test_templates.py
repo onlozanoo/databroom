@@ -14,7 +14,7 @@ class TestJinja2Templates:
     def templates_dir(self):
         """Get the templates directory path."""
         current_dir = Path(__file__).parent.parent.parent
-        return current_dir / "databroom" / "generators" / "templates"
+        return current_dir / "src" / "databroom" / "generators" / "templates"
 
     @pytest.fixture
     def jinja_env(self, templates_dir):
@@ -53,7 +53,7 @@ class TestPythonTemplate:
     def templates_dir(self):
         """Get the templates directory path."""
         current_dir = Path(__file__).parent.parent.parent
-        return current_dir / "databroom" / "generators" / "templates"
+        return current_dir / "src" / "databroom" / "generators" / "templates"
 
     @pytest.fixture
     def jinja_env(self, templates_dir):
@@ -162,7 +162,7 @@ class TestMacrosTemplate:
     def templates_dir(self):
         """Get the templates directory path."""
         current_dir = Path(__file__).parent.parent.parent
-        return current_dir / "databroom" / "generators" / "templates"
+        return current_dir / "src" / "databroom" / "generators" / "templates"
 
     @pytest.fixture
     def jinja_env(self, templates_dir):
@@ -228,7 +228,7 @@ class TestRTemplate:
     def templates_dir(self):
         """Get the templates directory path."""
         current_dir = Path(__file__).parent.parent.parent
-        return current_dir / "databroom" / "generators" / "templates"
+        return current_dir / "src" / "databroom" / "generators" / "templates"
 
     @pytest.fixture
     def jinja_env(self, templates_dir):
@@ -274,7 +274,7 @@ class TestTemplateIntegration:
     def templates_dir(self):
         """Get the templates directory path."""
         current_dir = Path(__file__).parent.parent.parent
-        return current_dir / "databroom" / "generators" / "templates"
+        return current_dir / "src" / "databroom" / "generators" / "templates"
 
     @pytest.fixture
     def jinja_env(self, templates_dir):

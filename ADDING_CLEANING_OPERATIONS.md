@@ -1,6 +1,6 @@
 # Guía para añadir operaciones en Databroom
 
-Las operaciones se declaran una sola vez en el **registro** (`databroom/core/registry.py`). A partir de
+Las operaciones se declaran una sola vez en el **registro** (`src/databroom/core/registry.py`). A partir de
 esa declaración quedan disponibles automáticamente en:
 
 - la API (`broom.<operación>(...)` y `broom.apply("<operación>", ...)`);
@@ -24,7 +24,7 @@ de operaciones es un catálogo de cobertura, no una estructura obligatoria. Much
 ### Preset (caso habitual)
 
 ```python
-# databroom/core/ops/transformation.py
+# src/databroom/core/ops/transformation.py
 from databroom.core.registry import Param, preset
 
 preset(
@@ -82,7 +82,7 @@ Broom, R y SQL usan el código de esas operaciones.
 
 ### Guía interactiva
 
-Toda operación necesita una guía en `databroom/core/guides.py`: título, *qué hace*, *cuándo usarla* y uno o
+Toda operación necesita una guía en `src/databroom/core/guides.py`: título, *qué hace*, *cuándo usarla* y uno o
 más escenarios que se ejecuten sobre una de las tablas de ejemplo (`DATA`). La pestaña **🎓 Aprende** de la
 GUI y `databroom list <operación> --demo` la muestran.
 

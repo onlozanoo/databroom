@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 
 from databroom.core import catalog, registry  # noqa: E402
 from databroom.core.expr.functions import FUNCTIONS, PARSER_FUNCTIONS  # noqa: E402
@@ -28,7 +28,7 @@ def _cell(text):
 def operations_md() -> str:
     out = ["# Operations reference", "",
            "Generated with `python tools/gen_docs.py` from the operation registry",
-           "(`databroom/core/registry.py`). Every operation is available in the API",
+           "(`src/databroom/core/registry.py`). Every operation is available in the API",
            "(`broom.<operation>(...)` or `broom.apply(\"<operation>\", ...)`), in the CLI",
            "(`databroom clean data.csv --step '<operation>={...}'`), in the GUI (*Operation catalog*",
            "panel) and in JSON pipelines (`{\"function\": ..., \"kwargs\": {...}}`).", "",

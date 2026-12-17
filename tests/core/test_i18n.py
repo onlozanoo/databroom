@@ -14,7 +14,7 @@ from databroom.cli.main import app
 from databroom.core import catalog, guides, registry
 from databroom.core.expr.functions import FUNCTIONS, PARSER_FUNCTIONS
 
-GUI_DIR = Path(__file__).resolve().parents[2] / "databroom" / "gui"
+GUI_DIR = Path(__file__).resolve().parents[2] / "src" / "databroom" / "gui"
 TRANSLATED = [lang for lang in i18n.LANGUAGES if lang != i18n.DEFAULT]
 # Accented letters and Spanish punctuation: the CLI must not print them (demo data aside)
 SPANISH_CHARS = re.compile(r"[áéíóúñÁÉÍÓÚÑ¿¡]")
