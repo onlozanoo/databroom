@@ -84,7 +84,9 @@ def test_language_toggle_switches_the_interface():
     at.radio(key="lang").set_value("es").run()
     assert not at.exception
     assert [tab.label for tab in at.tabs][:2] == ["👋 Inicio", "🎓 Aprende"]
-    assert at.query_params["lang"] == ["es"]
+    # Streamlit < 1.68 returns ['es'], 1.68+ returns 'es': both mean ?lang=es
+    lang = at.query_params["lang"]
+    assert (lang if isinstance(lang, list) else [lang]) == ["es"]
     assert any(h.value == "📁 Carga de datos" for h in at.header)
     at.radio(key="lang").set_value("en").run()
     assert "lang" not in at.query_params
