@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 import polars as pl
+import pyarrow.parquet as pq
 import pytest
 
 from databroom import Broom, convert_to_parquet
@@ -118,8 +119,9 @@ def test_write_round_trip(tmp_path, ext, engine):
 def test_parquet_bytes_with_mixed_object_column():
     df = pd.DataFrame({"mixed": [1, "text", None, 4.5]})
     data = file_io.to_parquet_bytes(df)
-    back = pd.read_parquet(io.BytesIO(data))
-    assert back["mixed"].tolist() == ["1", "text", None, "4.5"]
+    # Read the stored values with pyarrow: pandas 3 turns a missing text value into NaN on read.
+    back = pq.read_table(io.BytesIO(data))
+    assert back.column("mixed").to_pylist() == ["1", "text", None, "4.5"]
 
 
 class TestConvertToParquet:

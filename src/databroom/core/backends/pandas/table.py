@@ -179,7 +179,7 @@ def _temporal_to_text(s: pd.Series) -> pd.Series:
 
 def _cast(s: pd.Series, target: str, fmt: Optional[str]) -> pd.Series:
     kind = str(s.dtype)
-    is_text = s.dtype == object or kind.startswith("string")
+    is_text = s.dtype == object or kind == "str" or kind.startswith("string")
     if target in ("int", "float"):
         if s.dtype == bool or kind == "boolean":
             num = s.astype("float64")
