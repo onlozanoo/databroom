@@ -39,6 +39,29 @@ pip install databroom            # engine, API and CLI
 pip install "databroom[gui]"     # adds the Streamlit GUI
 ```
 
+## What's new in 0.8
+
+History & Execution, for front ends that edit a pipeline after the fact (such as the Databroom GUI 0.3). Additive:
+existing code and pipelines keep working.
+
+- **History editing** (`databroom.core.history`): `insert_step`, `replace_step`, `move_step`, `set_enabled`,
+  `remove_step` and `truncate` edit a list of pipeline v2 steps without changing it and return
+  `HistoryChange(steps, first_affected)`; states before `first_affected` stay valid.
+- **Execution** (`databroom.core.execution`): `run_steps(..., start=k)` resumes from an already computed state
+  (same result as running every step again); `check_steps(data, steps)` reports each step as ok / error /
+  disabled / not_run with the columns it leaves, so a change that breaks a later step is shown, never hidden;
+  `run_steps(..., datasets=...)` registers the datasets that `join` / `concat` use.
+- **Manual cell edits**: the `edit_cells` operation records edits `{row, column, old, new}` as one reproducible
+  step (row = position; the step fails when the cell no longer holds `old`, it never edits another value). It
+  is translated to pandas, polars and R; `cell_value`, `parse_cell_text` and `cell_parser` help interfaces read
+  and parse typed values.
+- **Snapshots** (`databroom.core.snapshots`): `write_snapshot(df, path)` freezes a DataFrame as Parquet and
+  returns its SHA-256, shape and schema; dataset sources may carry that `sha256`, checked whenever the dataset is
+  loaded or a saved pipeline runs, so a pipeline never reads a changed input silently.
+- **Fixes**: `cast_types` treats the pandas 3 `str` dtype as text (it returned missing values); generated R
+  scripts read Parquet and Excel named datasets with `arrow` / `readxl` (they used `read_csv`); generated
+  scripts write file paths as escaped string literals (Windows paths such as `C:\Users\...` broke them).
+
 ## What's new in 0.7.1
 
 Additive release for front ends such as the Databroom GUI (no behaviour changes):

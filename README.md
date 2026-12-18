@@ -142,7 +142,7 @@ databroom --version
 pip install "databroom[gui]"
 ```
 
-> **Since 0.7 (unreleased):** Streamlit and ydata-profiling are no longer installed by default.
+> **Since 0.7:** Streamlit and ydata-profiling are no longer installed by default.
 > `databroom gui` needs the `[gui]` extra.
 
 ### Command Line Interface (Primary Interface)
