@@ -2,9 +2,9 @@
 
 {{ macros.header(date) }}
 
-# Required packages: tidyverse{% for lib in libraries %}, {{ lib }}{% endfor %}
+# Required packages: tidyverse{% for lib in libraries %}, {{ lib }}{% endfor %}{% for pkg in reader_packages %}, {{ pkg }}{% endfor %}
 
-# Install with: install.packages(c("tidyverse"{% for lib in libraries %}, "{{ lib }}"{% endfor %}))
+# Install with: install.packages(c("tidyverse"{% for lib in libraries %}, "{{ lib }}"{% endfor %}{% for pkg in reader_packages %}, "{{ pkg }}"{% endfor %}))
 # Requires dplyr >= 1.1
 
 library(tidyverse)
@@ -31,7 +31,11 @@ cat("Original shape:", nrow(df_original), "rows x", ncol(df_original), "columns\
 # Named datasets used by multi-table operations (adjust the paths if needed)
 datasets <- list()
 {% for alias, source in datasets.items() %}
-{% if source | source_sep %}
+{% if (source or {}).get('file_type') == 'parquet' %}
+datasets[["{{ alias }}"]] <- arrow::read_parquet("{{ source.get('path') }}")
+{% elif (source or {}).get('file_type') == 'excel' %}
+datasets[["{{ alias }}"]] <- readxl::read_excel("{{ source.get('path') }}"{% if (source.get('read_options') or {}).get('sheet_name') is string %}, sheet = {{ source['read_options']['sheet_name'] | pyrepr }}{% endif %})
+{% elif source | source_sep %}
 datasets[["{{ alias }}"]] <- read_delim("{{ (source or {}).get('path') or (alias ~ '.csv') }}", delim = {{ source | source_sep | pyrepr }}, show_col_types = FALSE)
 {% else %}
 datasets[["{{ alias }}"]] <- read_csv("{{ (source or {}).get('path') or (alias ~ '.csv') }}", show_col_types = FALSE)

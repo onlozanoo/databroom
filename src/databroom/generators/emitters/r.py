@@ -946,7 +946,10 @@ def context(state: EmitState):
             helpers.append(R_OP_HELPERS[name])
     if any(h in state.helpers for h in ("db_parse_iso",)):
         state.library("lubridate")
-    return {"r_helpers": helpers}
+    # Packages called with pkg:: to read named datasets (not attached: arrow would mask dplyr names)
+    file_types = {(source or {}).get("file_type") for source in (state.datasets or {}).values()}
+    readers = [pkg for kind, pkg in (("parquet", "arrow"), ("excel", "readxl")) if kind in file_types]
+    return {"r_helpers": helpers, "reader_packages": readers}
 
 
 # ---------------------------------------------------------------------------
