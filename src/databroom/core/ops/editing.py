@@ -14,12 +14,13 @@ for text columns. ``None`` empties the cell.
 
 Interfaces use two helpers: :func:`cell_value` reads the exact value of a cell
 (to record ``old``) and :func:`parse_cell_text` turns what the user typed or
-pasted into a value of the column type.
+pasted into a value of the column type (:func:`cell_parser` does the same for
+many values of one column; its ``category`` attribute is the column type).
 """
 
 import datetime as _dt
 import math
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 from databroom.core import engine as _engine
 from databroom.core.backends.common import parse_bool_text
@@ -89,52 +90,75 @@ def parse_cell_text(df, column: str, text: str) -> Any:
     format (YYYY-MM-DD, optionally with time). Raises OperationError with a
     message for the user when the text does not fit the column type.
     """
-    require_columns(df, [column], "parse_cell_text")
-    if not isinstance(text, str):
-        raise OperationError("Expected text")
-    category = column_category(df, column)
-    stripped = text.strip()
-    if stripped == "":
-        return None
-    if category == "integer":
-        try:
-            number = float(stripped) if any(c in stripped for c in ".eE") else int(stripped)
-        except ValueError:
-            raise OperationError(f"'{text}' is not a whole number") from None
-        if isinstance(number, float):
-            if not math.isfinite(number) or number != int(number):
-                raise OperationError(f"'{text}' is not a whole number")
-            number = int(number)
-        return number
-    if category == "float":
-        try:
-            number = float(stripped)
-        except ValueError:
-            hint = " (use a dot as the decimal separator)" if "," in stripped else ""
-            raise OperationError(f"'{text}' is not a number{hint}") from None
-        if math.isnan(number):
-            return None
-        if math.isinf(number):
-            raise OperationError(f"'{text}' is not a finite number")
-        return number
-    if category == "boolean":
-        value = parse_bool_text(stripped)
-        if value is None:
-            raise OperationError(f"'{text}' is not true or false")
-        return value
-    if category == "datetime":
-        from databroom.core.expr.parser import parse_date_literal
+    return cell_parser(df, column)(text)
 
-        try:
-            value = parse_date_literal(stripped.replace(" ", "T", 1) if len(stripped) > 10 else stripped)
-        except ValueError:
-            raise OperationError(f"'{text}' is not a date (use YYYY-MM-DD or YYYY-MM-DD HH:MM:SS)") from None
-        if isinstance(value, _dt.datetime) and value.tzinfo is not None:
-            raise OperationError(f"'{text}' has a time zone; dates are written without one")
-        if _is_date_only(df, column) and isinstance(value, _dt.datetime) and value.time() != _dt.time(0):
-            raise OperationError(f"Column '{column}' holds dates without time")
-        return _iso(value)
-    return text
+
+def cell_parser(df, column: str) -> Callable[[str], Any]:
+    """:func:`parse_cell_text` for many values of one column (the column type is read once)."""
+    require_columns(df, [column], "parse_cell_text")
+    category = column_category(df, column)
+    date_only = _is_date_only(df, column)
+
+    def parse(text: str) -> Any:
+        if not isinstance(text, str):
+            raise OperationError("Expected text")
+        stripped = text.strip()
+        if stripped == "":
+            return None
+        if category == "integer":
+            return _parse_integer(text, stripped)
+        if category == "float":
+            return _parse_float(text, stripped)
+        if category == "boolean":
+            value = parse_bool_text(stripped)
+            if value is None:
+                raise OperationError(f"'{text}' is not true or false")
+            return value
+        if category == "datetime":
+            return _parse_date(text, stripped, column, date_only)
+        return text
+
+    parse.category = category
+    return parse
+
+
+def _parse_integer(text: str, stripped: str) -> int:
+    try:
+        number = float(stripped) if any(c in stripped for c in ".eE") else int(stripped)
+    except ValueError:
+        raise OperationError(f"'{text}' is not a whole number") from None
+    if isinstance(number, float):
+        if not math.isfinite(number) or number != int(number):
+            raise OperationError(f"'{text}' is not a whole number")
+        number = int(number)
+    return number
+
+
+def _parse_float(text: str, stripped: str) -> Any:
+    try:
+        number = float(stripped)
+    except ValueError:
+        hint = " (use a dot as the decimal separator)" if "," in stripped else ""
+        raise OperationError(f"'{text}' is not a number{hint}") from None
+    if math.isnan(number):
+        return None
+    if math.isinf(number):
+        raise OperationError(f"'{text}' is not a finite number")
+    return number
+
+
+def _parse_date(text: str, stripped: str, column: str, date_only: bool) -> str:
+    from databroom.core.expr.parser import parse_date_literal
+
+    try:
+        value = parse_date_literal(stripped.replace(" ", "T", 1) if len(stripped) > 10 else stripped)
+    except ValueError:
+        raise OperationError(f"'{text}' is not a date (use YYYY-MM-DD or YYYY-MM-DD HH:MM:SS)") from None
+    if isinstance(value, _dt.datetime) and value.tzinfo is not None:
+        raise OperationError(f"'{text}' has a time zone; dates are written without one")
+    if date_only and isinstance(value, _dt.datetime) and value.time() != _dt.time(0):
+        raise OperationError(f"Column '{column}' holds dates without time")
+    return _iso(value)
 
 
 # ---------------------------------------------------------------------------

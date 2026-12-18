@@ -122,7 +122,8 @@ T-SQL, porque una tabla SQL no tiene un orden de filas estable. Para las interfa
 ofrece `cell_value(df, fila, columna)`, que devuelve el valor exacto de una celda como escalar JSON (para
 `old`), y `parse_cell_text(df, columna, texto)`, que convierte lo que el usuario escribe o pega al tipo de la
 columna (texto vacío = vacío; números con punto decimal; `true/false`, `sí/no`, `1/0`; fechas ISO) o lanza un
-error con un mensaje para el usuario.
+error con un mensaje para el usuario. `cell_parser(df, columna)` devuelve esa conversión para muchos valores de
+una columna (lee el tipo una sola vez; su atributo `category` es el tipo de la columna).
 
 ## Seguridad
 

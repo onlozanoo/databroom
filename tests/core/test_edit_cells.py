@@ -10,7 +10,7 @@ import pytest
 from databroom import Broom
 from databroom.core import registry
 from databroom.core.execution import StepExecutionError, run_steps
-from databroom.core.ops.editing import cell_value, parse_cell_text
+from databroom.core.ops.editing import cell_parser, cell_value, parse_cell_text
 from databroom.core.pipeline_io import load_pipeline, save_pipeline
 from databroom.generators.base import UntranslatableStepError
 from tests.codegen_support import generator, normalize, run_engine, run_python
@@ -257,3 +257,11 @@ def test_parsed_values_are_accepted_by_edit_cells(data):
                  for c, text in [("i", "8"), ("f", "0.5"), ("t", "q"), ("b", "no"), ("d", "2025-01-01 12:00")]]
         out = Broom(df).edit_cells(edits).get_df()
         assert [cell_value(out, 0, c) for c in data.columns] == [8, 0.5, "q", False, "2025-01-01T12:00:00"]
+
+
+def test_cell_parser_reads_the_type_once(data):
+    parse = cell_parser(data, "i")
+    assert parse.category == "integer" and [parse("1"), parse(""), parse("2.0")] == [1, None, 2]
+    assert cell_parser(data, "t").category == "text" and cell_parser(data, "d").category == "datetime"
+    with pytest.raises(ValueError, match="Columns not found"):
+        cell_parser(data, "zz")
