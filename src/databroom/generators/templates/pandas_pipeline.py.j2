@@ -33,11 +33,11 @@ def read_data(path, sep=","):
     return pd.read_csv(path, sep=sep)
 
 
-df = read_data("{{ filename or 'your_data_file.csv' }}"{% if csv_sep %}, sep={{ csv_sep | pyrepr }}{% endif %})
+df = read_data({{ (filename or 'your_data_file.csv') | tojson }}{% if csv_sep %}, sep={{ csv_sep | pyrepr }}{% endif %})
 df_original = df.copy()
 datasets = {}
 {% for alias, source in datasets.items() %}
-datasets["{{ alias }}"] = read_data("{{ (source or {}).get('path') or (alias ~ '.csv') }}"{% if source | source_sep %}, sep={{ source | source_sep | pyrepr }}{% endif %})
+datasets["{{ alias }}"] = read_data({{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}{% if source | source_sep %}, sep={{ source | source_sep | pyrepr }}{% endif %})
 {% endfor %}
 
 {{ steps }}

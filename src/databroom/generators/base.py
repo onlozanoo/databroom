@@ -165,6 +165,9 @@ class CodeGenerator:
         body, state = self.translate(strict=strict)
         env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)), trim_blocks=True, lstrip_blocks=True)
         env.filters["pyrepr"] = repr
+        # paths are written with | tojson: a double-quoted literal valid in Python and R (Windows
+        # backslashes, quotes); accents stay readable
+        env.policies["json.dumps_kwargs"] = {"ensure_ascii": False}
         env.filters["source_sep"] = _source_sep
         template = env.get_template(self.module.TEMPLATE)
         # Separator of a delimited data file that is not comma separated (";", "\t", ...)
