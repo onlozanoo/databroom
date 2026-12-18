@@ -570,6 +570,11 @@ def _sort(step, state):
     return Piece([sql], columns, dtypes)
 
 
+@emitter.handles("edit_cells")
+def _edit_cells(step, state):
+    raise Unsupported("edit_cells changes cells by row position; T-SQL tables have no stable row order to target")
+
+
 @handles("add_row_index")
 def _row_index(step, state):
     columns, dtypes = _schema(step, state)

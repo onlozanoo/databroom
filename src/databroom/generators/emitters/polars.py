@@ -11,7 +11,7 @@ from databroom.core.expr.parser import parse_condition, parse_expression
 from databroom.core.expr.printers import PolarsPrinter, helper_sources
 from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported
 from databroom.generators.emitters.inline import collect
-from databroom.generators.emitters.pandas import _cols
+from databroom.generators.emitters.pandas import _cols, edits_literal
 
 TEMPLATE = "polars_pipeline.py.j2"
 SRC, DST = "$SRC", "$DST"
@@ -244,6 +244,12 @@ def _one_hot(step, state):
     _inline(state, T.one_hot)
     return [f"{DST} = one_hot({SRC}, {columns!r}, {step.resolved['categories']!r}, "
             f"{step.resolved['names']!r}, {step.params['dtype']!r})"]
+
+
+@emitter.handles("edit_cells")
+def _edit_cells(step, state):
+    _inline(state, T.edit_cells)
+    return [f"{DST} = edit_cells({SRC}, {edits_literal(step.params['edits'])})"]
 
 
 # ---------------------------------------------------------------------------

@@ -1413,4 +1413,27 @@ MESSAGES = {
         "pd → prob_default",
     "options":
         "opciones",
+    # edit_cells
+    "Changes [{row, column, old, new}]: row is a 0-based position, old the value the cell must hold, new the value to write (null empties the cell)":
+        "Cambios [{row, column, old, new}]: row es la posición (desde 0), old el valor que debe tener la celda, new el valor a escribir (null vacía la celda)",
+    "Edit cells by hand":
+        "Editar celdas a mano",
+    "Writes new values in individual cells. Each change remembers the row position, the column and the value it replaces; if the cell no longer holds that value when the step runs again, the step stops instead of changing the wrong cell.":
+        "Escribe valores nuevos en celdas concretas. Cada cambio recuerda la posición de la fila, la columna y el valor que reemplaza; si al volver a ejecutar el paso la celda ya no tiene ese valor, el paso se detiene en lugar de cambiar la celda equivocada.",
+    "For one-off corrections that no rule describes: a typo, a missing value you know, a wrong code.":
+        "Para correcciones puntuales que ninguna regla describe: una errata, un faltante cuyo valor conoces, un código equivocado.",
+    "Fill a missing balance":
+        "Completar un saldo faltante",
+    "Row 2 (counting from 0) had no balance; old = null records that it was empty.":
+        "La fila 2 (contando desde 0) no tenía saldo; old = null registra que estaba vacía.",
+    "Fix a segment and a status":
+        "Corregir un segmento y un estado",
+    "The value changed":
+        "El valor cambió",
+    "The cell holds 1000.0, not 999.0: the step stops so the wrong value is never overwritten.":
+        "La celda contiene 1000.0, no 999.0: el paso se detiene para no sobrescribir nunca un valor equivocado.",
+    "Rows are positions in the data the step receives: if an earlier step removes or sorts rows, the check on the old value stops the step.":
+        "Las filas son posiciones en los datos que recibe el paso: si un paso anterior elimina u ordena filas, la comprobación del valor anterior detiene el paso.",
+    "Prefer a rule (replace_values, handle_missing) when the same correction applies to many rows.":
+        "Prefiere una regla (replace_values, handle_missing) cuando la misma corrección se aplica a muchas filas.",
 }

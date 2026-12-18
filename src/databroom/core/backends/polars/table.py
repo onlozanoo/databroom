@@ -291,3 +291,81 @@ def one_hot(df: pl.DataFrame, columns: List[str], cats: Dict[str, List[Any]], na
             flag = (_col(df, col) == value).fill_null(False)
             exprs.append((flag.cast(pl.Int64) if dtype == "int" else flag).alias(name))
     return df.with_columns(exprs).drop(columns)
+
+
+# ---------------------------------------------------------------------------
+# Manual cell edits
+# ---------------------------------------------------------------------------
+
+def _edit_value(dtype: Any, value: Any) -> Any:
+    """JSON value of an edit converted to the type family of ``dtype`` (dates come as ISO text)."""
+    import datetime
+
+    if value is None:
+        return None
+    if dtype == pl.Date:
+        return datetime.date.fromisoformat(value[:10])
+    if dtype.is_temporal():
+        if len(value) <= 10:
+            return datetime.datetime.fromisoformat(value + "T00:00:00")
+        return datetime.datetime.fromisoformat(value)
+    if dtype.is_integer():
+        return int(value)
+    if dtype.is_float():
+        return float(value)
+    return value
+
+
+def _edit_missing(value: Any) -> bool:
+    return value is None or (isinstance(value, float) and value != value)
+
+
+def _edit_same(current: Any, expected: Any) -> bool:
+    if _edit_missing(expected):
+        return _edit_missing(current)
+    if _edit_missing(current):
+        return False
+    if isinstance(current, bool) or isinstance(expected, bool):
+        return isinstance(current, bool) and isinstance(expected, bool) and current == expected
+    if isinstance(current, str) != isinstance(expected, str):
+        return False
+    return bool(current == expected)
+
+
+def _edit_shown(value: Any) -> str:
+    if _edit_missing(value):
+        return "null"
+    if hasattr(value, "isoformat"):
+        import datetime
+
+        if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
+            value = datetime.datetime(value.year, value.month, value.day)
+        return repr(value.isoformat())
+    return repr(value)
+
+
+def edit_cells(df: pl.DataFrame, edits: List[Dict[str, Any]]) -> pl.DataFrame:
+    """Write ``new`` in each (row position, column) after checking the cell still holds ``old``."""
+    n = df.height
+    by_column: Dict[str, List[Dict[str, Any]]] = {}
+    for e in edits:
+        if not 0 <= e["row"] < n:
+            raise ValueError(f"edit_cells: row {e['row']} does not exist (the data has {n} rows)")
+        by_column.setdefault(e["column"], []).append(e)
+    for column, items in by_column.items():
+        s = df.get_column(column)
+        for e in items:
+            current = s[e["row"]]
+            if not _edit_same(current, _edit_value(s.dtype, e["old"])):
+                raise ValueError(
+                    f"edit_cells: row {e['row']}, column '{column}' holds {_edit_shown(current)}, expected "
+                    f"{_edit_shown(_edit_value(s.dtype, e['old']))} (the data changed before this step)"
+                )
+    replaced = []
+    for column, items in by_column.items():
+        s = df.get_column(column)
+        values = s.to_list()
+        for e in items:
+            values[e["row"]] = _edit_value(s.dtype, e["new"])
+        replaced.append(pl.Series(column, values, dtype=s.dtype))
+    return df.with_columns(replaced)

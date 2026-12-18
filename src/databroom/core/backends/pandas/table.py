@@ -278,3 +278,87 @@ def one_hot(df: pd.DataFrame, columns: List[str], cats: Dict[str, List[Any]], na
             flag = s.eq(value) & s.notna()
             result[name] = flag.astype("int64") if dtype == "int" else flag.astype(bool)
     return result
+
+
+# ---------------------------------------------------------------------------
+# Manual cell edits
+# ---------------------------------------------------------------------------
+
+def _edit_value(s: pd.Series, value: Any) -> Any:
+    """JSON value of an edit converted to the type family of ``s`` (dates come as ISO text)."""
+    if value is None:
+        return None
+    if s.dtype.kind == "M":
+        return pd.Timestamp(value)
+    if s.dtype.kind in "iu":
+        return int(value)
+    if s.dtype.kind == "f":
+        return float(value)
+    return value
+
+
+def _edit_missing(value: Any) -> bool:
+    return value is None or value is pd.NaT or value is pd.NA or (isinstance(value, float) and value != value)
+
+
+def _edit_same(current: Any, expected: Any) -> bool:
+    if _edit_missing(expected):
+        return _edit_missing(current)
+    if _edit_missing(current):
+        return False
+    if isinstance(current, (bool, np.bool_)) or isinstance(expected, bool):
+        return isinstance(current, (bool, np.bool_)) and isinstance(expected, bool) and bool(current) == expected
+    if isinstance(current, str) != isinstance(expected, str):
+        return False
+    return bool(current == expected)
+
+
+def _edit_shown(value: Any) -> str:
+    if _edit_missing(value):
+        return "null"
+    if isinstance(value, pd.Timestamp):
+        value = value.to_pydatetime()
+    if hasattr(value, "item"):
+        value = value.item()
+    if hasattr(value, "isoformat"):
+        return repr(value.isoformat())
+    return repr(value)
+
+
+def edit_cells(df: pd.DataFrame, edits: List[Dict[str, Any]]) -> pd.DataFrame:
+    """Write ``new`` in each (row position, column) after checking the cell still holds ``old``."""
+    n = len(df)
+    by_column: Dict[str, List[Dict[str, Any]]] = {}
+    for e in edits:
+        if not 0 <= e["row"] < n:
+            raise ValueError(f"edit_cells: row {e['row']} does not exist (the data has {n} rows)")
+        by_column.setdefault(e["column"], []).append(e)
+    for column, items in by_column.items():
+        s = df[column]
+        for e in items:
+            current = s.iat[e["row"]]
+            if not _edit_same(current, _edit_value(s, e["old"])):
+                raise ValueError(
+                    f"edit_cells: row {e['row']}, column '{column}' holds {_edit_shown(current)}, expected "
+                    f"{_edit_shown(_edit_value(s, e['old']))} (the data changed before this step)"
+                )
+    out = df.copy()
+    for column, items in by_column.items():
+        s = out[column].copy()
+        news = [_edit_value(s, e["new"]) for e in items]
+        if any(v is None for v in news):
+            if s.dtype.kind in "iu":
+                s = s.astype("float64")
+            elif s.dtype.kind == "b":
+                s = s.astype(object)
+        if isinstance(s.dtype, pd.CategoricalDtype):
+            extra = [v for v in dict.fromkeys(news) if v is not None and v not in s.cat.categories]
+            if extra:
+                s = s.cat.add_categories(extra)
+        if s.dtype.kind == "f":
+            news = [np.nan if v is None else v for v in news]
+        elif s.dtype.kind == "M":
+            news = [pd.NaT if v is None else v for v in news]
+        s.iloc[[e["row"] for e in items]] = news
+        out[column] = s
+    return out

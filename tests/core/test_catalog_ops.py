@@ -81,6 +81,12 @@ CASES = [
     ("sort_nulls_first", [("sort_rows", {"by": ["amount"], "nulls_last": False})], set()),
     ("row_index", [("sort_rows", {"by": ["qty"], "descending": True}),
                    ("add_row_index", {"name": "rid", "offset": 1})], set()),
+    ("edit_cells", [("edit_cells", {"edits": [
+        {"row": 1, "column": "amount", "old": None, "new": 75.5},
+        {"row": 0, "column": "qty", "old": 1, "new": 10},
+        {"row": 2, "column": "name", "old": None, "new": "Eva"},
+        {"row": 2, "column": "d", "old": None, "new": "2024-03-01"},
+        {"row": 4, "column": "segment", "old": "C", "new": None}]})], {"sql"}),
     ("derive", [("derive", {"expressions": {"total": "amount * qty", "share": "total / qty",
                                             "big": "total > 100", "label": "if_else(big, 'B', 'S')"}})], set()),
     ("one_hot", [("one_hot", {"columns": ["segment"], "prefix": "seg"})], set()),

@@ -16,7 +16,7 @@ panel) and in JSON pipelines (`{"function": ..., "kwargs": {...}}`).
 ## Index
 
 - **Selection**: [`drop_columns`](#drop_columns), [`filter_rows`](#filter_rows), [`keep_columns`](#keep_columns), [`select_columns`](#select_columns)
-- **Cleaning**: [`clean_all`](#clean_all), [`clean_rows`](#clean_rows), [`drop_duplicates`](#drop_duplicates), [`handle_missing`](#handle_missing), [`normalize_values`](#normalize_values), [`remove_empty_cols`](#remove_empty_cols), [`remove_empty_rows`](#remove_empty_rows), [`replace_values`](#replace_values), [`standardize_values`](#standardize_values), [`transform_text`](#transform_text)
+- **Cleaning**: [`clean_all`](#clean_all), [`clean_rows`](#clean_rows), [`drop_duplicates`](#drop_duplicates), [`edit_cells`](#edit_cells), [`handle_missing`](#handle_missing), [`normalize_values`](#normalize_values), [`remove_empty_cols`](#remove_empty_cols), [`remove_empty_rows`](#remove_empty_rows), [`replace_values`](#replace_values), [`standardize_values`](#standardize_values), [`transform_text`](#transform_text)
 - **Standardization**: [`cast_types`](#cast_types), [`date_transform`](#date_transform), [`normalize_keys`](#normalize_keys)
 - **Structure**: [`add_row_index`](#add_row_index), [`clean_columns`](#clean_columns), [`normalize_column_names`](#normalize_column_names), [`promote_headers`](#promote_headers), [`remove_n_rows`](#remove_n_rows), [`rename_column`](#rename_column), [`rename_columns`](#rename_columns), [`reorder_columns`](#reorder_columns), [`sort_rows`](#sort_rows), [`standardize_column_names`](#standardize_column_names)
 - **Integration**: [`concat`](#concat), [`join`](#join)
@@ -126,6 +126,24 @@ broom.drop_duplicates(subset=['customer_id'], keep='last', order_by=['date'])
 
 ```bash
 databroom clean data.csv --step 'drop_duplicates={"subset": ["customer_id"], "keep": "last", "order_by": ["date"]}' -o out.csv
+```
+
+### edit_cells
+
+*base · transform* · order-sensitive
+
+Change individual cells by hand (each change checks the value it replaces).
+
+| Parameter | Kind | Default | Description |
+|---|---|---|---|
+| `edits`* | list | — | Changes [{row, column, old, new}]: row is a 0-based position, old the value the cell must hold, new the value to write (null empties the cell) |
+
+```python
+broom.edit_cells(edits=[{'row': 2, 'column': 'balance', 'old': None, 'new': 1800.0}])
+```
+
+```bash
+databroom clean data.csv --step 'edit_cells={"edits": [{"row": 2, "column": "balance", "old": null, "new": 1800.0}]}' -o out.csv
 ```
 
 ### handle_missing

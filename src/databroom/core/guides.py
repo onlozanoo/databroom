@@ -283,6 +283,25 @@ GUIDES_LIST: List[Guide] = [
           "Removes the columns with too many missing values, according to a threshold.",
           "To discard columns without information.",
           "text", [S("Default threshold", {}), S("Stricter", {"threshold": 0.5})]),
+    Guide("edit_cells", "Edit cells by hand",
+          "Writes new values in individual cells. Each change remembers the row position, the column and the value "
+          "it replaces; if the cell no longer holds that value when the step runs again, the step stops instead of "
+          "changing the wrong cell.",
+          "For one-off corrections that no rule describes: a typo, a missing value you know, a wrong code.",
+          "loans", [
+              S("Fill a missing balance", {"edits": [{"row": 2, "column": "balance", "old": None, "new": 1800.0}]},
+                "Row 2 (counting from 0) had no balance; old = null records that it was empty."),
+              S("Fix a segment and a status", {"edits": [
+                  {"row": 6, "column": "segment", "old": None, "new": "retail"},
+                  {"row": 4, "column": "status", "old": "X", "new": "A"}]}),
+              S("The value changed", {"edits": [{"row": 0, "column": "balance", "old": 999.0, "new": 1100.0}]},
+                "The cell holds 1000.0, not 999.0: the step stops so the wrong value is never overwritten.",
+                fails=True),
+          ], LOANS_BASIC, tips=[
+              "Rows are positions in the data the step receives: if an earlier step removes or sorts rows, "
+              "the check on the old value stops the step.",
+              "Prefer a rule (replace_values, handle_missing) when the same correction applies to many rows.",
+          ]),
     # ------------------------------------------------------------------ standardization
     Guide("cast_types", "Convert data types",
           "Converts columns to integer, decimal, text, boolean, date, datetime or category.",

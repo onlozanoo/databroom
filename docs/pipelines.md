@@ -100,6 +100,30 @@ if report.ok:
     state = run_steps(kept, change.steps, start=change.first_affected)
 ```
 
+## Ediciones manuales (`edit_cells`, 0.8)
+
+`edit_cells` guarda correcciones puntuales como un paso más del pipeline. Cada cambio es
+`{"row": posición, "column": nombre, "old": valor anterior, "new": valor nuevo}`: `row` es la posición
+(desde 0) en los datos que recibe el paso y `old` el valor que tenía la celda al editarla. Si al volver a
+ejecutar el paso la celda ya no tiene `old` (se cambió un paso anterior o el archivo de origen), el paso se
+detiene con un error en lugar de cambiar la celda equivocada. Los valores conservan el tipo de la columna
+(números, `true`/`false`, fechas en texto ISO, texto) y `null` vacía la celda; en pandas, una columna entera
+que recibe un vacío pasa a decimal, como al leer un CSV con blancos.
+
+```json
+{"function": "edit_cells", "args": [], "kwargs": {"edits": [
+  {"row": 2, "column": "balance", "old": null, "new": 1800.0},
+  {"row": 4, "column": "status", "old": "X", "new": "A"}
+]}}
+```
+
+Se exporta a Broom, pandas, polars y R (el código generado repite la comprobación de `old`); no se traduce a
+T-SQL, porque una tabla SQL no tiene un orden de filas estable. Para las interfaces, `databroom.core.ops.editing`
+ofrece `cell_value(df, fila, columna)`, que devuelve el valor exacto de una celda como escalar JSON (para
+`old`), y `parse_cell_text(df, columna, texto)`, que convierte lo que el usuario escribe o pega al tipo de la
+columna (texto vacío = vacío; números con punto decimal; `true/false`, `sí/no`, `1/0`; fechas ISO) o lanza un
+error con un mensaje para el usuario.
+
 ## Seguridad
 
 - Las expresiones nunca se evalúan con `eval` / `exec`.

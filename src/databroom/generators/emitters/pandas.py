@@ -253,6 +253,19 @@ def _one_hot(step, state):
             f"{step.resolved['names']!r}, {step.params['dtype']!r})"]
 
 
+def edits_literal(edits) -> str:
+    """Python literal of edit_cells edits, one edit per line."""
+    if len(edits) == 1:
+        return repr(list(edits))
+    return "[\n" + "".join(f"    {e!r},\n" for e in edits) + "]"
+
+
+@emitter.handles("edit_cells")
+def _edit_cells(step, state):
+    _inline(state, T.edit_cells)
+    return [f"{DST} = edit_cells({SRC}, {edits_literal(step.params['edits'])})"]
+
+
 # ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------

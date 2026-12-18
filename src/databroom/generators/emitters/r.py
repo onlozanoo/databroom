@@ -217,7 +217,27 @@ R_OP_HELPERS = {
     ),
 }
 
-_OP_HELPER_DEPS = {"db_to_number": ["db_strip"], "db_parse_iso": ["db_strip"]}
+R_OP_HELPERS["db_edit_cells"] = (
+    "db_edit_cells <- function(df, column, rows, old, new) {\n"
+    "  if (any(rows < 1L | rows > nrow(df))) {\n"
+    "    bad <- rows[rows < 1L | rows > nrow(df)][1]\n"
+    "    stop(sprintf(\"edit_cells: row %d does not exist (the data has %d rows)\", bad - 1L, nrow(df)))\n"
+    "  }\n"
+    "  x <- df[[column]]\n"
+    "  current <- x[rows]\n"
+    "  same <- (is.na(current) & is.na(old)) | (!is.na(current) & !is.na(old) & current == old)\n"
+    "  same[is.na(same)] <- FALSE\n"
+    "  if (!all(same)) {\n"
+    "    stop(sprintf(\"edit_cells: row %d, column '%s' does not hold the expected value (the data changed before this step)\",\n"
+    "                 rows[!same][1] - 1L, column))\n"
+    "  }\n"
+    "  x[rows] <- new\n"
+    "  df[[column]] <- x\n"
+    "  df\n"
+    "}"
+)
+
+_OP_HELPER_DEPS = {"db_to_number": ["db_strip"], "db_parse_iso": ["db_strip"], "db_edit_cells": []}
 
 
 def _helper(state: EmitState, name: str) -> None:
@@ -411,6 +431,40 @@ def _replace(step, state):
                     fn = f"str_replace_all({fn}, fixed({string(old)}), {string(repl)})"
         pieces.append(f"mutate(across(all_of({strings([col])}), ~ {fn}))")
     return pieces
+
+
+@emitter.handles("edit_cells")
+def _edit_cells(step, state):
+    _helper(state, "db_edit_cells")
+    by_column = {}
+    for e in step.params["edits"]:
+        by_column.setdefault(e["column"], []).append(e)
+    pieces = []
+    for column, items in by_column.items():
+        rows = "c(" + ", ".join(f"{e['row'] + 1}L" for e in items) + ")"
+        if _is_temporal(step, column):
+            _helper(state, "db_parse_iso")
+            old = "db_parse_iso(" + _edit_strings([e["old"] for e in items]) + ")"
+            new = "db_parse_iso(" + _edit_strings([e["new"] for e in items]) + ")"
+        else:
+            old = _edit_vector([e["old"] for e in items])
+            new = _edit_vector([e["new"] for e in items])
+        pieces.append(f"db_edit_cells({string(column)}, {rows}, {old}, {new})")
+    return pieces
+
+
+def _edit_strings(values) -> str:
+    return "c(" + ", ".join("NA_character_" if v is None else string(v) for v in values) + ")"
+
+
+def _edit_vector(values) -> str:
+    """R vector of edit values; NA takes the type of the other values."""
+    present = [v for v in values if v is not None]
+    if not present:
+        return "c(" + ", ".join("NA" for _ in values) + ")"
+    if any(isinstance(v, float) for v in present) and not any(isinstance(v, (bool, str)) for v in present):
+        return "c(" + ", ".join("NA_real_" if v is None else repr(float(v)) for v in values) + ")"
+    return "c(" + ", ".join(literal(v) for v in values) + ")"
 
 
 @emitter.handles("cast_types")
