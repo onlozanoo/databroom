@@ -167,7 +167,7 @@ class CleaningPipeline:
                     f"Register it first (broom.add_dataset('{alias}', ...) or --dataset {alias}=PATH)."
                 )
             self.datasets.load(alias, path, file_type=source.get("file_type"), engine=engine,
-                               base_dir=base_dir, **read_options)
+                               base_dir=base_dir, sha256=source.get("sha256"), **read_options)
 
     # ------------------------------------------------------------------
     # Persistence

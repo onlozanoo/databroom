@@ -50,15 +50,26 @@ class DatasetRegistry:
         return alias
 
     def load(self, alias: str, path: str, file_type: Optional[str] = None,
-             engine: Optional[str] = None, base_dir: Optional[str] = None, **read_options) -> str:
-        """Load a file and register it as a source dataset."""
+             engine: Optional[str] = None, base_dir: Optional[str] = None,
+             sha256: Optional[str] = None, **read_options) -> str:
+        """Load a file and register it as a source dataset.
+
+        With ``sha256`` (a snapshot, see :mod:`databroom.core.snapshots`) the file
+        is checked first: a file that changed raises ``OperationError``. The hash
+        is kept in the source, so a saved pipeline checks it again."""
         from databroom.core import file_io
+        from databroom.core.snapshots import SnapshotError, verify_snapshot
 
         full_path = path
         if base_dir and not os.path.isabs(path):
             full_path = os.path.join(base_dir, path)
         if not os.path.exists(full_path):
             raise OperationError(f"Dataset '{alias}': file not found: {full_path}")
+        if sha256:
+            try:
+                verify_snapshot(full_path, sha256)
+            except SnapshotError as exc:
+                raise OperationError(f"Dataset '{alias}': {exc}") from exc
         trust_pickle = read_options.pop("trust_pickle", False)
         df, report = file_io.read_file(full_path, file_type=file_type, engine=engine,
                                        trust_pickle=trust_pickle, **read_options)
@@ -68,6 +79,8 @@ class DatasetRegistry:
                 saved_options.get(key) is not None for key in ("sep", "delimiter", "separator")):
             saved_options["sep"] = report.separator  # detected (.tsv / .txt): keep it for replays and code
         source = {"path": path, "file_type": report.file_type, "read_options": saved_options}
+        if sha256:
+            source["sha256"] = str(sha256).lower()
         return self.add(alias, df, source=source)
 
     def register_anonymous(self, df) -> str:

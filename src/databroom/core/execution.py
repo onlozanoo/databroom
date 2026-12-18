@@ -66,8 +66,42 @@ def _run_one(broom: Broom, index: int, step: Mapping[str, Any]) -> None:
         raise StepExecutionError(index, function, str(exc)) from exc
 
 
+def register_datasets(broom: Broom, datasets: Optional[Mapping[str, Any]]) -> Broom:
+    """
+    Register named datasets on ``broom`` for the steps that reference them
+    (``join(other=...)``, ``concat(others=...)``, ``reconcile(other=...)``).
+
+    Each value is a DataFrame (pandas or polars), a file path, a snapshot
+    (:class:`databroom.core.snapshots.SnapshotInfo`) or a source mapping
+    ``{"path", "file_type"?, "read_options"?, "sha256"?}`` as in the
+    ``datasets`` section of a pipeline. A ``sha256`` is checked before the
+    file is read. An alias already registered is replaced.
+
+    Raises:
+        OperationError: invalid alias, missing or changed file.
+    """
+    from databroom.core.snapshots import SnapshotInfo
+
+    registry_ = broom.pipeline.datasets
+    for alias, value in (datasets or {}).items():
+        if isinstance(value, SnapshotInfo):
+            value = value.source()
+        if isinstance(value, Mapping):
+            options = dict(value.get("read_options") or {})
+            options.pop("trust_pickle", None)  # never granted by data
+            if not isinstance(value.get("path"), str):
+                raise registry.OperationError(f"Dataset '{alias}': a source needs a 'path'")
+            registry_.load(alias, value["path"], file_type=value.get("file_type"),
+                           engine=eng.detect_backend(broom.get_df()), sha256=value.get("sha256"), **options)
+        elif isinstance(value, (str, bytes)) or hasattr(value, "__fspath__"):
+            broom.add_dataset(alias, value)
+        else:
+            registry_.add(alias, value)
+    return broom
+
+
 def run_steps(broom: Broom, steps: Sequence[Mapping[str, Any]], until: Optional[int] = None,
-              start: int = 0) -> Broom:
+              start: int = 0, datasets: Optional[Mapping[str, Any]] = None) -> Broom:
     """
     Run ``steps`` in order on ``broom`` (each one is recorded in its history).
 
@@ -82,6 +116,8 @@ def run_steps(broom: Broom, steps: Sequence[Mapping[str, Any]], until: Optional[
             :class:`databroom.core.history.HistoryChange.first_affected` says
             is still valid. The caller is responsible for ``broom`` holding
             that state.
+        datasets: named datasets the steps reference, registered first (see
+            :func:`register_datasets`).
 
     Raises:
         StepExecutionError: a step is malformed, unknown or fails; ``index``
@@ -94,6 +130,8 @@ def run_steps(broom: Broom, steps: Sequence[Mapping[str, Any]], until: Optional[
     """
     if not isinstance(start, int) or isinstance(start, bool) or start < 0:
         raise ValueError("start must be an integer >= 0")
+    if datasets:
+        register_datasets(broom, datasets)
     selected = list(steps) if until is None else list(steps)[:until]
     for index in range(start, len(selected)):
         if not _is_disabled(selected[index]):

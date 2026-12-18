@@ -125,6 +125,39 @@ columna (texto vacío = vacío; números con punto decimal; `true/false`, `sí/n
 error con un mensaje para el usuario. `cell_parser(df, columna)` devuelve esa conversión para muchos valores de
 una columna (lee el tipo una sola vez; su atributo `category` es el tipo de la columna).
 
+## Snapshots de entradas secundarias (0.8)
+
+`join`, `concat` y `reconcile` reciben otros datasets por alias. Cuando esa entrada es el resultado de
+otros pasos (otro dataset de un proyecto de la GUI, por ejemplo), se congela en un **snapshot**: un
+archivo Parquet con su SHA-256, su forma y su esquema (`databroom.core.snapshots`).
+
+```python
+from databroom.core.snapshots import write_snapshot, load_snapshot
+from databroom.core.execution import run_steps
+
+info = write_snapshot(clientes_df, "snapshots/clientes.parquet")  # SnapshotInfo: path, sha256, rows, columns, schema
+broom.add_dataset("clientes", info.path, sha256=info.sha256)       # se comprueba el hash al cargar
+run_steps(broom, pasos, datasets={"clientes": info})               # registra los alias antes de ejecutar
+```
+
+- `write_snapshot(df, ruta)` escribe primero en un archivo temporal de la misma carpeta y lo mueve a su sitio:
+  un fallo nunca deja un snapshot a medias. Las columnas que mezclan tipos se guardan como texto.
+- `load_snapshot(ruta, sha256=None, engine=None)` y `verify_snapshot(ruta, sha256)` lanzan `SnapshotError`
+  si el archivo falta, no se puede leer o ya no es el que se registró.
+- Una fuente de la sección `datasets` puede llevar `"sha256"`: al cargar el pipeline se comprueba y, si el
+  archivo cambió, se detiene con un error (`OperationError`) antes de ejecutar ningún paso. Las fuentes sin
+  `sha256` se comportan como antes.
+
+```json
+"datasets": {"clientes": {"path": "clientes.parquet", "file_type": "parquet", "read_options": {},
+                          "sha256": "9f2c…"}}
+```
+
+- `run_steps(..., datasets={alias: valor})` / `register_datasets(broom, datasets)` aceptan un DataFrame,
+  una ruta, un `SnapshotInfo` o una fuente `{"path", "file_type", "read_options", "sha256"}`. Los alias
+  registrados siguen disponibles tras `step_back`, y `check_steps` / `preview_step` los usan.
+- El código generado lee el snapshot como cualquier otra fuente Parquet; no repite la comprobación del hash.
+
 ## Seguridad
 
 - Las expresiones nunca se evalúan con `eval` / `exec`.
