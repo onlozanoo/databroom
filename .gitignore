@@ -1,6 +1,5 @@
 .gitignore
 .claude
-.github
 /docs/_build/
 examples   
 .env
