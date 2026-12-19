@@ -32,10 +32,11 @@ def non_default(step: Step) -> Step:
 
 
 def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
+    """One chained statement with a method per line: ``df = df.a() \\``, then ``    .b()``."""
     code = ""
     for step, piece in pieces:
         if isinstance(piece, Unsupported):  # pragma: no cover - never raised for Broom
             code += f"\nraise NotImplementedError({piece.reason!r})"
             break
-        code = f"df = df{piece}" if not code else code + piece
+        code = f"df = df{piece}" if not code else code + " \\\n    " + piece
     return code
