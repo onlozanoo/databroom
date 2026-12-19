@@ -39,6 +39,25 @@ pip install databroom            # engine, API and CLI
 pip install "databroom[gui]"     # adds the Streamlit GUI
 ```
 
+## What's new in 0.9
+
+Better generated code, for front ends that show and export it (such as the Databroom GUI 0.4). Additive:
+existing code and pipelines keep working.
+
+- **Scripts read the data the way it was read**: `CodeGenerator.render_script(..., source={"file_type",
+  "read_options"})` makes the Databroom, pandas, polars and R scripts repeat the separator, the encoding and the
+  Excel sheet, for the main file and for named datasets (`READ_OPTIONS` lists them, so callers can warn about any
+  other option). The pandas / polars helpers fall back to latin-1 like Databroom does, and R reads the main file
+  by its type (Excel, JSON, Parquet) instead of always with `read_csv`. Without `source=` the output is unchanged.
+- **Step lines**: after `render_script`, `CodeGenerator.step_spans` gives `(step, first_line, last_line)` for each
+  operation the script repeats, in every language (chained Databroom and R steps included), so an interface can
+  point at the code of one step.
+- **Jupyter notebooks**: `CodeGenerator.render_notebook(...)` returns an nbformat 4 notebook (JSON text, no new
+  dependency): a setup cell, then a markdown heading and a code cell per step, and a summary cell. Python kernel
+  for Databroom / pandas / polars, `ir` for R; running its cells in order gives the script's result. T-SQL has
+  none.
+- The Databroom script writes one chained method per line.
+
 ## What's new in 0.8
 
 History & Execution, for front ends that edit a pipeline after the fact (such as the Databroom GUI 0.3). Additive:
