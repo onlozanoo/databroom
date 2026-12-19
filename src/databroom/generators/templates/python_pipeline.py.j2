@@ -8,17 +8,17 @@ from databroom import Broom
 # Load your dataset using Databroom
 {% if engine and engine != 'auto' %}
 # Engine: {{ engine }} (Databroom picks pandas or polars from the file size when engine="auto")
-df = Broom.from_file({{ (filename or 'your_data_file.csv') | tojson }}, engine="{{ engine }}"{% if csv_sep %}, sep={{ csv_sep | pyrepr }}{% endif %})
+df = Broom.from_file({{ (filename or 'your_data_file.csv') | tojson }}, engine="{{ engine }}"{{ main_read_kwargs if main_read_kwargs is defined else '' }})
 {% else %}
 # Engine is chosen automatically: pandas below 50 MB, polars above
-df = Broom.from_file({{ (filename or 'your_data_file.csv') | tojson }}{% if csv_sep %}, sep={{ csv_sep | pyrepr }}{% endif %})
+df = Broom.from_file({{ (filename or 'your_data_file.csv') | tojson }}{{ main_read_kwargs if main_read_kwargs is defined else '' }})
 {% endif %}
 print(f"Loaded with {df.engine} - original shape: {df.get_df().shape}")
 {% if datasets %}
 
 # Named datasets used by multi-table operations (adjust the paths if needed)
 {% for alias, source in datasets.items() %}
-df.add_dataset("{{ alias }}", {{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}{% if source | source_sep %}, sep={{ source | source_sep | pyrepr }}{% endif %})
+df.add_dataset("{{ alias }}", {{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}{{ (dataset_read_kwargs or {}).get(alias, '') if dataset_read_kwargs is defined else '' }})
 {% endfor %}
 {% endif %}
 

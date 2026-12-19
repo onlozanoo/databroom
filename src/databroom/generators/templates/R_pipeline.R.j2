@@ -20,26 +20,14 @@ library({{ lib }})
 {% endfor %}
 {% endif %}
 # Load your dataset
-{% if csv_sep %}
-df_original <- read_delim({{ (filename or 'your_data_file.csv') | tojson }}, delim = {{ csv_sep | pyrepr }}, show_col_types = FALSE)
-{% else %}
-df_original <- read_csv({{ (filename or 'your_data_file.csv') | tojson }}, show_col_types = FALSE)
-{% endif %}
+df_original <- {{ main_reader if main_reader is defined else 'read_csv(' ~ ((filename or 'your_data_file.csv') | tojson) ~ ', show_col_types = FALSE)' }}
 cat("Original shape:", nrow(df_original), "rows x", ncol(df_original), "columns\n")
 {% if datasets %}
 
 # Named datasets used by multi-table operations (adjust the paths if needed)
 datasets <- list()
 {% for alias, source in datasets.items() %}
-{% if (source or {}).get('file_type') == 'parquet' %}
-datasets[["{{ alias }}"]] <- arrow::read_parquet({{ (source.get('path')) | tojson }})
-{% elif (source or {}).get('file_type') == 'excel' %}
-datasets[["{{ alias }}"]] <- readxl::read_excel({{ (source.get('path')) | tojson }}{% if (source.get('read_options') or {}).get('sheet_name') is string %}, sheet = {{ source['read_options']['sheet_name'] | pyrepr }}{% endif %})
-{% elif source | source_sep %}
-datasets[["{{ alias }}"]] <- read_delim({{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}, delim = {{ source | source_sep | pyrepr }}, show_col_types = FALSE)
-{% else %}
-datasets[["{{ alias }}"]] <- read_csv({{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}, show_col_types = FALSE)
-{% endif %}
+datasets[["{{ alias }}"]] <- {{ dataset_readers[alias] if dataset_readers is defined else 'read_csv(' ~ ((source or {}).get('path') or (alias ~ '.csv')) | tojson ~ ', show_col_types = FALSE)' }}
 {% endfor %}
 {% else %}
 datasets <- list()

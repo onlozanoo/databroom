@@ -20,25 +20,37 @@ import polars as pl
 
 {% endif %}
 
-def read_data(path, sep=","):
-    """Read a CSV / TXT / Excel / JSON / Parquet file with polars (sep: delimited text only)."""
+def read_data(path, sep=",", encoding=None, sheet_name=None):
+    """Read a CSV / TXT / Excel / JSON / Parquet file with polars (sep, encoding: delimited text only;
+    sheet_name: Excel only). Without an encoding, text that is not UTF-8 is read as latin-1, as Databroom does."""
     lower = path.lower()
     if lower.endswith((".xlsx", ".xls")):
-        return pl.read_excel(path)
+        if isinstance(sheet_name, int):
+            return pl.read_excel(path, sheet_id=sheet_name + 1)  # pandas counts sheets from 0
+        return pl.read_excel(path, sheet_name=sheet_name) if sheet_name else pl.read_excel(path)
     if lower.endswith((".ndjson", ".jsonl")):
         return pl.read_ndjson(path)
     if lower.endswith(".json"):
         return pl.read_json(path)
     if lower.endswith((".parquet", ".pq")):
         return pl.read_parquet(path)
-    return pl.read_csv(path, separator=sep)
+    if encoding is None:
+        try:
+            return pl.read_csv(path, separator=sep)
+        except Exception as exc:  # text that is not UTF-8
+            if "utf" not in str(exc).lower():
+                raise
+            encoding = "latin-1"
+    if encoding.lower().replace("-", "").replace("_", "") == "utf8":
+        encoding = "utf8"
+    return pl.read_csv(path, separator=sep, encoding=encoding)
 
 
-df = read_data({{ (filename or 'your_data_file.csv') | tojson }}{% if csv_sep %}, sep={{ csv_sep | pyrepr }}{% endif %})
+df = read_data({{ (filename or 'your_data_file.csv') | tojson }}{{ main_read_kwargs if main_read_kwargs is defined else '' }})
 df_original = df
 datasets = {}
 {% for alias, source in datasets.items() %}
-datasets["{{ alias }}"] = read_data({{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}{% if source | source_sep %}, sep={{ source | source_sep | pyrepr }}{% endif %})
+datasets["{{ alias }}"] = read_data({{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}{{ (dataset_read_kwargs or {}).get(alias, '') if dataset_read_kwargs is defined else '' }})
 {% endfor %}
 
 {{ steps }}

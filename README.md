@@ -283,6 +283,8 @@ generator.export_code('my_cleaning_pipeline.py')
 
 ### **🔄 Code Generation**
 - **Complete scripts** with imports, file loading, and execution
+- **Same file reading**: scripts read the data file and named datasets the way they were read (file type,
+  separator, encoding, Excel sheet): `render_script(source={"file_type": "excel", "read_options": {"sheet_name": "Data"}})`
 - **Five targets**: Databroom API, plain pandas, plain polars, R/tidyverse and SQL Server (T-SQL)
 - **Faithful by design**: steps that cannot be translated with the same semantics are reported, never
   silently changed (see [docs/coverage.md](docs/coverage.md))

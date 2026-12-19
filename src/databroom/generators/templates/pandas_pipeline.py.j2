@@ -21,23 +21,29 @@ import pandas as pd
 
 {% endif %}
 
-def read_data(path, sep=","):
-    """Read a CSV / TXT / Excel / JSON / Parquet file with pandas (sep: delimited text only)."""
+def read_data(path, sep=",", encoding=None, sheet_name=0):
+    """Read a CSV / TXT / Excel / JSON / Parquet file with pandas (sep, encoding: delimited text only;
+    sheet_name: Excel only). Without an encoding, text that is not UTF-8 is read as latin-1, as Databroom does."""
     lower = path.lower()
     if lower.endswith((".xlsx", ".xls")):
-        return pd.read_excel(path)
+        return pd.read_excel(path, sheet_name=sheet_name)
     if lower.endswith((".json", ".ndjson", ".jsonl")):
         return pd.read_json(path, lines=lower.endswith((".ndjson", ".jsonl")))
     if lower.endswith((".parquet", ".pq")):
         return pd.read_parquet(path)
-    return pd.read_csv(path, sep=sep)
+    if encoding is None:
+        try:
+            return pd.read_csv(path, sep=sep)
+        except UnicodeDecodeError:
+            encoding = "latin-1"
+    return pd.read_csv(path, sep=sep, encoding=encoding)
 
 
-df = read_data({{ (filename or 'your_data_file.csv') | tojson }}{% if csv_sep %}, sep={{ csv_sep | pyrepr }}{% endif %})
+df = read_data({{ (filename or 'your_data_file.csv') | tojson }}{{ main_read_kwargs if main_read_kwargs is defined else '' }})
 df_original = df.copy()
 datasets = {}
 {% for alias, source in datasets.items() %}
-datasets["{{ alias }}"] = read_data({{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}{% if source | source_sep %}, sep={{ source | source_sep | pyrepr }}{% endif %})
+datasets["{{ alias }}"] = read_data({{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}{{ (dataset_read_kwargs or {}).get(alias, '') if dataset_read_kwargs is defined else '' }})
 {% endfor %}
 
 {{ steps }}

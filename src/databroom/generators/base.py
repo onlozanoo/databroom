@@ -57,6 +57,17 @@ LANGUAGE_LABELS = {
 }
 
 
+#: Read options of a source file that generated scripts repeat. Any other read option of the main file or of a
+#: named dataset is not written in the script (callers can warn about it).
+READ_OPTIONS = ("sep", "encoding", "sheet_name")
+
+#: Package that reads a non-delimited source in the R script (called with ``pkg::``).
+_R_READERS = {"parquet": "arrow", "excel": "readxl", "json": "jsonlite"}
+
+#: Encoding names Python accepts -> names readr's ``locale(encoding=)`` accepts.
+_R_ENCODINGS = {"utf8": "UTF-8", "latin1": "ISO-8859-1", "iso88591": "ISO-8859-1", "cp1252": "windows-1252"}
+
+
 def _source_sep(source: Optional[Dict[str, Any]]) -> Optional[str]:
     """Non-comma separator saved in a dataset source's read options (None otherwise)."""
     options = (source or {}).get("read_options") or {}
@@ -65,6 +76,78 @@ def _source_sep(source: Optional[Dict[str, Any]]) -> Optional[str]:
         if value not in (None, "", ","):
             return value
     return None
+
+
+def _source_type(source: Optional[Dict[str, Any]]) -> str:
+    """File type of a source: its ``file_type`` or, without one, the type of its path's extension."""
+    from databroom.core.file_io import EXTENSION_TO_TYPE
+
+    source = source or {}
+    if source.get("file_type"):
+        return source["file_type"]
+    path = str(source.get("path") or "")
+    return EXTENSION_TO_TYPE.get(Path(path.replace("\\", "/")).suffix.lower(), "csv")
+
+
+def _read_options(source: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The read options the scripts repeat, for the source's file type: ``sep`` (non-comma) and ``encoding``
+    for delimited text, ``sheet_name`` for Excel."""
+    options = (source or {}).get("read_options") or {}
+    kind = _source_type(source)
+    result: Dict[str, Any] = {}
+    if kind == "csv":
+        sep = _source_sep(source)
+        if sep is not None:
+            result["sep"] = sep
+        if options.get("encoding"):
+            result["encoding"] = options["encoding"]
+    elif kind == "excel" and options.get("sheet_name") not in (None, ""):
+        result["sheet_name"] = options["sheet_name"]
+    return result
+
+
+def _py_read_kwargs(source: Optional[Dict[str, Any]]) -> str:
+    """``, sep=';', encoding='latin-1'`` - the read options as Python keyword arguments ("" without any)."""
+    return "".join(f", {key}={value!r}" for key, value in _read_options(source).items())
+
+
+def _r_string(value: str) -> str:
+    import json
+
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def _r_reader(source: Optional[Dict[str, Any]], fallback: str = "data.csv") -> str:
+    """R expression that reads a source as a tibble, by its file type and read options."""
+    source = source or {}
+    path = _r_string(source.get("path") or fallback)
+    kind = _source_type(source)
+    options = _read_options(source)
+    if kind == "parquet":
+        return f"arrow::read_parquet({path})"
+    if kind == "excel":
+        sheet = options.get("sheet_name")
+        if isinstance(sheet, int):
+            return f"readxl::read_excel({path}, sheet = {sheet + 1})"  # pandas counts sheets from 0
+        return f"readxl::read_excel({path}{f', sheet = {_r_string(sheet)}' if sheet is not None else ''})"
+    if kind == "json":
+        if str(source.get("path") or "").lower().endswith((".ndjson", ".jsonl")):
+            return f"tibble::as_tibble(jsonlite::stream_in(file({path}), verbose = FALSE))"
+        return f"tibble::as_tibble(jsonlite::fromJSON({path}))"
+    encoding = options.get("encoding")
+    locale = ""
+    if encoding:
+        key = str(encoding).lower().replace("-", "").replace("_", "")
+        locale = f", locale = locale(encoding = {_r_string(_R_ENCODINGS.get(key, encoding))})"
+    if "sep" in options:
+        return f"read_delim({path}, delim = {options['sep']!r}{locale}, show_col_types = FALSE)"
+    return f"read_csv({path}{locale}, show_col_types = FALSE)"
+
+
+def _r_packages(sources) -> List[str]:
+    """Packages the R script calls with ``pkg::`` to read ``sources``."""
+    kinds = {_source_type(source) for source in sources}
+    return [package for kind, package in _R_READERS.items() if kind in kinds]
 
 
 def resolve_language(language: str) -> str:
@@ -154,9 +237,16 @@ class CodeGenerator:
         body, _ = self.translate(strict=strict)
         return body
 
-    def render_script(self, data_filename=None, engine=None, strict: bool = True, **options) -> str:
+    def render_script(self, data_filename=None, engine=None, strict: bool = True,
+                      source: Optional[Dict[str, Any]] = None, **options) -> str:
         """
         Generate the complete script.
+
+        ``source`` describes how the data file was read, like a named dataset:
+        ``{"file_type", "read_options"}``. The script repeats its file type and
+        the read options in ``READ_OPTIONS`` (separator, encoding, Excel sheet);
+        without it the file type comes from the extension and ``csv_sep`` gives
+        the separator.
 
         SQL options: ``sql_source_table`` (default: the data file name) and
         ``sql_order_column`` (column that defines the row order of the source
@@ -172,12 +262,24 @@ class CodeGenerator:
         template = env.get_template(self.module.TEMPLATE)
         # Separator of a delimited data file that is not comma separated (";", "\t", ...)
         csv_sep = options.pop("csv_sep", None)
+        main_options = dict((source or {}).get("read_options") or {})
+        if csv_sep not in (None, "", ",") and not _source_sep({"read_options": main_options}):
+            main_options["sep"] = csv_sep
+        main = {"path": data_filename or "your_data_file.csv", "file_type": (source or {}).get("file_type"),
+                "read_options": main_options}
+        main["file_type"] = _source_type(main)
+        csv_sep = _source_sep(main) if main["file_type"] == "csv" else None
         context = {
             "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "steps": body,
             "filename": data_filename,
             "engine": engine,
-            "csv_sep": csv_sep if csv_sep not in (None, "", ",") else None,
+            "csv_sep": csv_sep,
+            # how each file is read, computed here so the templates need no custom filter
+            "main_read_kwargs": _py_read_kwargs(main),
+            "dataset_read_kwargs": {alias: _py_read_kwargs(src) for alias, src in state.datasets.items()},
+            "main_reader": _r_reader(main),
+            "dataset_readers": {alias: _r_reader(src, f"{alias}.csv") for alias, src in state.datasets.items()},
             "datasets": state.datasets,
             "helpers": state.helpers,
             "libraries": state.libraries,
@@ -185,6 +287,8 @@ class CodeGenerator:
         }
         if hasattr(self.module, "context"):
             context.update(self.module.context(state))
+        if self.target == "r":
+            context["reader_packages"] = _r_packages([main, *state.datasets.values()])
         if hasattr(self.module, "source_options"):
             context.update(self.module.source_options(data_filename, options))
         context.update(options)
@@ -198,4 +302,4 @@ class CodeGenerator:
         return filename
 
 
-__all__ = ["CodeGenerator", "UntranslatableStepError", "LANGUAGE_LABELS", "resolve_language"]
+__all__ = ["CodeGenerator", "UntranslatableStepError", "LANGUAGE_LABELS", "READ_OPTIONS", "resolve_language"]
